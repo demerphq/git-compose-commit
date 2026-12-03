@@ -553,11 +553,13 @@ fn agent_skills_are_standalone_deterministic_and_extractable() {
     let list = run_composer_with_home(repo.path(), repo.path(), &["--agent-usage-list-skills"]);
     assert!(list.status.success());
     assert!(list.stderr.is_empty());
-    let names = std::str::from_utf8(&list.stdout)
+    let rows = std::str::from_utf8(&list.stdout)
         .unwrap()
         .lines()
+        .map(|line| line.split_once('\t').expect("skill name and description"))
         .collect::<Vec<_>>();
-    assert_eq!(names.len(), 11);
+    let names: Vec<_> = rows.iter().map(|(name, _)| *name).collect();
+    assert_eq!(rows.len(), 11);
     let mut files = fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/skills"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -566,13 +568,21 @@ fn agent_skills_are_standalone_deterministic_and_extractable() {
     let mut listed = names.clone();
     listed.sort();
     assert_eq!(files, listed);
-    for name in &names {
+    for (name, description) in rows {
+        assert!(!description.trim().is_empty());
+        assert!(!description.contains('\t'));
         let option = format!("--agent-usage-show-skill={name}");
         let shown = run_composer(repo.path(), &[&option]);
         assert!(shown.status.success());
         let text = std::str::from_utf8(&shown.stdout).unwrap();
-        assert!(text.starts_with(&format!("---\nname: {name}\ndescription: ")));
-        assert!(text.contains("\n---\n"));
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("---"));
+        assert_eq!(lines.next(), Some(format!("name: {name}").as_str()));
+        assert_eq!(
+            lines.next(),
+            Some(format!("description: {description}").as_str())
+        );
+        assert_eq!(lines.next(), Some("---"));
         assert!(shown.stderr.is_empty());
         let text_shown = Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
             .arg(&option)

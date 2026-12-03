@@ -1,6 +1,8 @@
 //! Side-effect-free discovery of embedded Agent Skills.
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io;
+
+use crate::clias::{self, Skill, SupportingFile};
 
 const SKILLS: &[(&str, &str)] = &[
     (
@@ -49,19 +51,16 @@ const SKILLS: &[(&str, &str)] = &[
     ),
 ];
 
-const EXTRACTOR: &str = include_str!("../scripts/extract-agent-skills.py");
-
-fn record(out: &mut Vec<u8>, path: &str, body: &str) {
-    out.extend_from_slice(format!("{} {}\n", path.len(), body.len()).as_bytes());
-    out.extend_from_slice(path.as_bytes());
-    out.extend_from_slice(body.as_bytes());
-}
+const EXTRACTOR: &[SupportingFile<'static>] = &[SupportingFile {
+    path: "scripts/extract-agent-skills.py",
+    contents: include_bytes!("../scripts/extract-agent-skills.py"),
+}];
 
 /// Return None when these are normal CLI arguments.
 pub fn handle(args: &[OsString]) -> Option<Result<(), String>> {
     let is_agent_option = |arg: &OsString| {
         arg.to_str()
-            .is_some_and(|s| s.starts_with("--agent-usage-"))
+            .is_some_and(|s| s.starts_with(clias::OPTION_PREFIX))
     };
     let mut index = 0;
     let mut found = false;
@@ -91,38 +90,27 @@ pub fn handle(args: &[OsString]) -> Option<Result<(), String>> {
             return Err("agent usage options must be used alone".to_owned());
         }
         let arg = args[0].to_str().ok_or("invalid agent usage option")?;
-        let output = if arg == "--agent-usage-list-skills" {
-            SKILLS
-                .iter()
-                .map(|(name, _)| format!("{name}\n"))
-                .collect::<String>()
-                .into_bytes()
-        } else if let Some(name) = arg.strip_prefix("--agent-usage-show-skill=") {
-            if name == "ALL" {
-                let mut out = b"AGENT-USAGE/1\n".to_vec();
-                for (skill, body) in SKILLS {
-                    record(&mut out, &format!("{skill}/SKILL.md"), body);
-                }
-                record(
-                    &mut out,
-                    "git-compose-commit/scripts/extract-agent-skills.py",
-                    EXTRACTOR,
-                );
-                out.extend_from_slice(b"0 0\n");
-                out
-            } else {
-                SKILLS
-                    .iter()
-                    .find(|(skill, _)| *skill == name)
-                    .map(|(_, body)| body.as_bytes().to_vec())
-                    .ok_or_else(|| format!("unknown skill '{name}'"))?
-            }
-        } else {
-            return Err(format!("unknown agent usage option '{arg}'"));
-        };
-        io::stdout()
-            .lock()
-            .write_all(&output)
-            .map_err(|error| format!("could not write standard output: {error}"))
+        let skills: Vec<_> = SKILLS
+            .iter()
+            .map(|&(name, document)| {
+                let description = document
+                    .lines()
+                    .skip(1)
+                    .take_while(|line| *line != "---")
+                    .find_map(|line| line.strip_prefix("description: "))
+                    .ok_or_else(|| format!("missing description for skill '{name}'"))?;
+                Ok::<_, String>(Skill {
+                    name,
+                    description,
+                    document: document.as_bytes(),
+                    files: if name == "git-compose-commit" {
+                        EXTRACTOR
+                    } else {
+                        &[]
+                    },
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        clias::write_response(arg, &skills, io::stdout().lock()).map_err(|error| error.to_string())
     })())
 }

@@ -25,7 +25,8 @@ yourself before replacing it.
 (
   set -eu
   skill_dir=.agents/skills
-  skills=$(git-compose-commit --agent-usage-list-skills)
+  listing=$(git-compose-commit --agent-usage-list-skills)
+  skills=$(printf '%s\n' "$listing" | tr '\r' '\n' | cut -f 1)
   for skill in $skills; do
     if [ -L "$skill_dir/$skill" ] || [ -e "$skill_dir/$skill/SKILL.md" ] ||
        [ -L "$skill_dir/$skill/SKILL.md" ]; then
@@ -49,8 +50,9 @@ For PowerShell, choose the destination and run:
 
 ```powershell
 $skillDir = '.claude/skills'
-$skills = @(git-compose-commit --agent-usage-list-skills)
+$listing = @(git-compose-commit --agent-usage-list-skills)
 if ($LASTEXITCODE -ne 0) { throw 'Could not list skills' }
+$skills = @($listing | ForEach-Object { ($_ -split "`t", 2)[0] })
 foreach ($skill in $skills) {
   $directory = Join-Path $skillDir $skill
   $item = Get-Item -LiteralPath $directory -Force -ErrorAction SilentlyContinue
@@ -94,13 +96,16 @@ Preview with --stdout when useful. Use --help=TOPIC for detailed syntax.
 Do not create a commit solely because this instruction exists.
 ```
 
-## A convention for other CLI tools
+## CLIAS queries
 
-These options are a proposed convention, not an established standard:
+Both executables answer standalone CLIAS queries from their shared catalog.
+For `git-compose-commit`, these queries address the wrapper itself. Query `git`
+directly for any skills it provides.
 
-- `--agent-usage-list-skills` writes UTF-8 skill names, one per line.
+- `--agent-usage-list-skills` writes one UTF-8 line per skill with a tab between
+  its name and description.
 - `--agent-usage-show-skill=NAME` writes that skill's complete `SKILL.md`.
-- `--agent-usage-show-skill=ALL` exports all files; uppercase `ALL` is reserved.
+- `--agent-usage-show-skill=ALL` exports every skill and its supporting files.
 
 These operations are standalone, deterministic, and have no side effects.
 Errors go to stderr with a nonzero exit status. They are mutually exclusive
@@ -108,15 +113,16 @@ with other options, so output is always machine-readable.
 
 ### ALL stream, version 1
 
-The byte stream starts with `AGENT-USAGE/1\n`. Each file then has an ASCII
-header `PATH_BYTES CONTENT_BYTES\n`, followed immediately by exactly
+The first line is `AGENT-USAGE/1`. Each file then has an ASCII header line
+`PATH_BYTES CONTENT_BYTES`, followed immediately by exactly
 `PATH_BYTES` UTF-8 path bytes and `CONTENT_BYTES` content bytes. Paths are
 relative to the skills directory, use `/`, and include the skill directory.
-There is no separator after either byte sequence. A `0 0\n` header ends the
-stream; no bytes follow it. Sizes are decimal byte counts, not character
-counts. Records have a deterministic order. A zero path length is reserved
-for the terminator. Consumers must reject absolute paths, traversal, duplicate
-paths, truncated input, and unwanted overwrites.
+There is no separator after either byte sequence. A `0 0` header ends the
+stream. The producer uses LF in headers. The extractor accepts LF, CRLF, and
+CR, and reads paths and contents by byte count without changing them. Records
+have a deterministic order. A zero path length is reserved for the terminator.
+Consumers must reject absolute paths, traversal, duplicate paths, truncated
+input, and unwanted overwrites.
 
 For interoperability with the reference extractor, use path components made
 of ASCII letters, digits, underscores, dots, or hyphens; `.` and `..` are not

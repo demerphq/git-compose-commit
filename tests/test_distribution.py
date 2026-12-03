@@ -125,14 +125,27 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(installed.read_bytes(), BINARY.read_bytes())
 
     def test_extractor_rejects_traversal(self):
+        paths = b"5 1\na/oneX"
+        prefix = b"AGENT-USAGE/1\n"
         with tempfile.TemporaryDirectory() as tmp:
-            for stream in [b"AGENT-USAGE/1\n8 1\n../x.txtX0 0\n",
-                           b"AGENT-USAGE/1\n5 10\na.txtshort",
-                           b"AGENT-USAGE/1\n5 1\na.txtX5 1\na.txtY0 0\n"]:
+            for stream in [prefix + b"6 1\na/../xX0 0\n",
+                           prefix + b"5 10\na/oneshort",
+                           prefix + paths + paths + b"0 0\n",
+                           prefix + paths + b"0 0\nextra"]:
                 result = subprocess.run(["python3", "scripts/extract-agent-skills.py", tmp],
                                         cwd=ROOT, input=stream, capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertFalse((Path(tmp) / "a.txt").exists())
+                self.assertFalse(any(Path(tmp).iterdir()))
+
+    def test_extractor_accepts_header_line_endings_and_preserves_binary(self):
+        payload = b"\x00\r\n\xff\n"
+        for ending in (b"\n", b"\r\n", b"\r"):
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as tmp:
+                stream = ending.join([b"AGENT-USAGE/1", b"6 5", b"tool/x" + payload + b"0 0", b""])
+                result = subprocess.run(["python3", "scripts/extract-agent-skills.py", tmp],
+                                        cwd=ROOT, input=stream, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((Path(tmp) / "tool/x").read_bytes(), payload)
 
 
 if __name__ == "__main__":

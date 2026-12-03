@@ -184,7 +184,7 @@ ALIASES, DEFAULTS, AND HELP
                         message, output, tables, lists, footers, charts,
                         flowcharts, visuals, bubbles, or examples
   --version            Show the installed package version
-  --agent-usage-list-skills       List embedded agent skill names
+  --agent-usage-list-skills       List embedded agent skills and descriptions
   --agent-usage-show-skill=NAME   Print a skill; ALL exports every file
 
   Agent usage options are standalone and do not invoke Git. See the README

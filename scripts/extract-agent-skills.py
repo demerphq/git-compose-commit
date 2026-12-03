@@ -6,6 +6,22 @@ import re
 import sys
 
 
+def read_header(stream):
+    header = bytearray()
+    for _ in range(100):
+        byte = stream.read(1)
+        if byte == b"\r":
+            if stream.peek(1).startswith(b"\n"):
+                stream.read(1)
+            return bytes(header)
+        if byte == b"\n":
+            return bytes(header)
+        if not byte:
+            break
+        header.extend(byte)
+    raise ValueError("unterminated or oversized header")
+
+
 def read_exact(stream, size):
     data = stream.read(size)
     if len(data) != size:
@@ -18,12 +34,12 @@ def main():
     parser.add_argument("destination", type=pathlib.Path)
     args = parser.parse_args()
     stream = sys.stdin.buffer
-    if stream.readline() != b"AGENT-USAGE/1\n":
+    if read_header(stream) != b"AGENT-USAGE/1":
         raise ValueError("invalid stream header")
     files = {}
     while True:
-        header = stream.readline(100)
-        if not re.fullmatch(rb"(0|[1-9][0-9]*) (0|[1-9][0-9]*)\n", header):
+        header = read_header(stream)
+        if not re.fullmatch(rb"(0|[1-9][0-9]*) (0|[1-9][0-9]*)", header):
             raise ValueError("invalid record header")
         path_size, data_size = map(int, header.split())
         if path_size == 0 and data_size == 0:
@@ -34,7 +50,10 @@ def main():
             raise ValueError("record size out of range")
         path = read_exact(stream, path_size).decode("utf-8")
         parts = path.split("/")
-        if any(not re.fullmatch(r"[a-zA-Z0-9_.-]+", p) or p in (".", "..") for p in parts):
+        skill = parts[0]
+        if len(parts) < 2 or len(skill) > 64 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", skill):
+            raise ValueError("invalid skill directory")
+        if any(not re.fullmatch(r"[a-zA-Z0-9_.-]+", p) or p in (".", "..") for p in parts[1:]):
             raise ValueError("unsafe path")
         if path in files:
             raise ValueError("duplicate path")
@@ -48,12 +67,15 @@ def main():
         for parent in target.parents:
             if parent == root.parent:
                 break
-            if parent.is_symlink():
-                raise ValueError(f"symlink in destination: {parent}")
+            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+                raise ValueError(f"invalid destination directory: {parent}")
+            if parent != root and parent.relative_to(root).as_posix() in files:
+                raise ValueError(f"file used as a directory: {parent}")
     for path, data in files.items():
         target = root.joinpath(*path.split("/"))
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        with target.open("xb") as output:
+            output.write(data)
 
 
 if __name__ == "__main__":
