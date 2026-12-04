@@ -89,8 +89,12 @@ Restart or reload your agent if it does not discover newly installed skills.
 
 ## Legacy stream
 
-Scripts that use the original `ALL` stdout format can continue to pipe it to
-the extractor. From a checkout, run the following command.
+Both executables recognize the legacy `ALL` stream only when
+`--agent-usage-show-skill=ALL` is the sole argument. This tool-specific
+extension writes the `AGENT-USAGE/1` stream to stdout. The standard CLIAS `ALL`
+invocation pairs that flag with `--agent-usage-output-dir=DIR` to write the
+skill files directly. Scripts that use the original stream can still pipe it
+to the extractor. From a checkout, run the following command.
 
 ```sh
 git-compose-commit --agent-usage-show-skill=ALL | \
@@ -118,16 +122,16 @@ Both executables answer standalone queries from their shared skill catalog.
 For `git-compose-commit`, these queries address the wrapper itself. Query `git`
 directly for any skills it provides. [CLIAS specification](https://github.com/demerphq/clias)
 
-- `--agent-usage-list-skills` writes one UTF-8 line per skill with a tab between
-  its name and description.
+- `--agent-usage-list-skills` writes one ASCII line per skill with a tab
+  between its name and its printable ASCII description.
 - `--agent-usage-show-skill=NAME` writes that skill's complete `SKILL.md`.
 - Add `--agent-usage-output-dir=DIR` to write `NAME` or `ALL` to a new directory.
 
 These operations run before normal command processing. A CLIAS option before
 `--` must be part of a standalone CLIAS invocation. An argument after `--`
 follows the executable's ordinary argument rules. Errors go to stderr with a
-nonzero exit status. The standalone `ALL` option keeps its legacy stdout
-format.
+nonzero exit status. The [legacy stream](#legacy-stream) has its own
+single-argument form.
 
 ### Legacy ALL stream, version 1
 
