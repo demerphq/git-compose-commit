@@ -15,47 +15,19 @@ git-compose-commit --agent-usage-show-skill=git-compose-commit
 
 ## Synchronize skill directories
 
-Install or synchronize all skills and supporting files with CLIAS.
+Choose your agent's skill directory and use CLIAS to install or update the
+bundled skills. For a Codex project from a POSIX shell, run:
 
 ```sh
-git-compose-commit --agent-usage-show-skill=ALL --agent-usage-output-dir=./skills
+mkdir -p .agents
+git-compose-commit --agent-usage-show-skill=ALL --agent-usage-output-dir=.agents/skills
 ```
 
-Use a skill name in place of `ALL` to synchronize just that skill's directory.
-The destination's parent must exist. The executables share a catalog and
-producer identity, so either can synchronize the other's installations.
-An unchanged skill keeps its files. A different version replaces the whole
-skill directory if its installed files match the CLIAS manifest. The command
-refuses to overwrite a locally edited skill or one installed manually or by
-another producer. For older manual installs, move the skill directory aside
-before using this command.
+For a Claude Code project from PowerShell, run:
 
-## Install skill documents
-
-With a POSIX shell, choose the appropriate destination from the table below.
-This installs the skill documents directly from the executable; no network
-download is needed. It refuses to overwrite existing skill documents or write
-through a skill-directory symlink. Review and remove an old installation
-yourself before replacing it.
-
-```sh
-(
-  set -eu
-  skill_dir=.agents/skills
-  listing=$(git-compose-commit --agent-usage-list-skills)
-  skills=$(printf '%s\n' "$listing" | tr '\r' '\n' | cut -f 1)
-  for skill in $skills; do
-    if [ -L "$skill_dir/$skill" ] || [ -e "$skill_dir/$skill/SKILL.md" ] ||
-       [ -L "$skill_dir/$skill/SKILL.md" ]; then
-      echo "Already exists or is a symlink: $skill_dir/$skill" >&2
-      exit 1
-    fi
-  done
-  for skill in $skills; do
-    mkdir -p "$skill_dir/$skill"
-    (set -C; git-compose-commit "--agent-usage-show-skill=$skill" > "$skill_dir/$skill/SKILL.md")
-  done
-)
+```powershell
+New-Item -ItemType Directory -Force .claude | Out-Null
+git-compose-commit --agent-usage-show-skill=ALL --agent-usage-output-dir=.claude/skills
 ```
 
 | Agent | Project | User |
@@ -63,34 +35,28 @@ yourself before replacing it.
 | Codex | `.agents/skills` | `~/.agents/skills` |
 | Claude Code | `.claude/skills` | `~/.claude/skills` |
 
-For PowerShell, choose the destination and run:
+Use a skill name in place of `ALL` to synchronize just that skill. Create the
+destination's parent first. Both executables share a catalog and producer
+identity. Rerun the same command after upgrading or downgrading either
+executable. Unchanged skills keep their files. A change of version replaces
+the whole skill directory when its ownership and digests match the installed
+manifest. Local edits or an installation owned by another producer cause a
+conflict.
 
-```powershell
-$skillDir = '.claude/skills'
-$listing = @(git-compose-commit --agent-usage-list-skills)
-if ($LASTEXITCODE -ne 0) { throw 'Could not list skills' }
-$skills = @($listing | ForEach-Object { ($_ -split "`t", 2)[0] })
-foreach ($skill in $skills) {
-  $directory = Join-Path $skillDir $skill
-  $item = Get-Item -LiteralPath $directory -Force -ErrorAction SilentlyContinue
-  if (($item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) -or
-      (Test-Path -LiteralPath (Join-Path $directory 'SKILL.md'))) {
-    throw "Already exists or is a symlink: $directory"
-  }
-}
-foreach ($skill in $skills) {
-  $directory = Join-Path $skillDir $skill
-  New-Item -ItemType Directory -Force $directory | Out-Null
-  $text = git-compose-commit "--agent-usage-show-skill=$skill"
-  if ($LASTEXITCODE -ne 0) { throw "Could not export $skill" }
-  $path = Join-Path (Resolve-Path $directory) 'SKILL.md'
-  $file = [System.IO.File]::Open($path, [System.IO.FileMode]::CreateNew)
-  $writer = [System.IO.StreamWriter]::new($file, [System.Text.UTF8Encoding]::new($false))
-  try { $writer.Write(($text -join "`n") + "`n") } finally { $writer.Dispose() }
-}
-```
+### Migrate a manual or legacy installation
+
+Copies made with `--agent-usage-show-skill=NAME` or the legacy extractor are
+unmanaged. Move the relevant skill directories to a backup outside the
+agent's skill search paths, then run the synchronization command for those
+skills. Keep the backup if it contains local edits you want to refer to.
 
 Restart or reload your agent if it does not discover newly installed skills.
+
+### Recover after an interruption
+
+If `.clias-update` remains in the destination, confirm synchronization has
+stopped. Back up the destination and recover any previous skill directories
+before moving the workspace aside and rerunning the command. [CLIAS manual recovery](https://github.com/demerphq/clias#replacement-and-recovery)
 
 ## Legacy stream
 
@@ -106,9 +72,10 @@ git-compose-commit --agent-usage-show-skill=ALL | \
   python3 scripts/extract-agent-skills.py .agents/skills
 ```
 
-The extractor refuses to overwrite existing files. Set the destination to the
-agent and scope you want. The complete export includes the reference extractor
-as a supporting file in the Git cover skill.
+The extractor creates unmanaged skill directories and refuses to overwrite
+existing files. Use the direct CLIAS commands above for managed installation
+and updates. The complete legacy export includes the extractor as a
+supporting file in the Git cover skill.
 
 ## Suggested project instructions
 
