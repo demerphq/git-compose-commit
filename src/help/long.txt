@@ -185,10 +185,11 @@ ALIASES, DEFAULTS, AND HELP
                         flowcharts, visuals, bubbles, or examples
   --version            Show the installed package version
   --agent-usage-list-skills       List embedded agent skills and descriptions
-  --agent-usage-show-skill=NAME   Print a skill; ALL exports every file
+  --agent-usage-show-skill=NAME   Print the skill's SKILL.md
+  --agent-usage-output-dir=DIR    With show-skill, write NAME or ALL to new DIR
 
-  Agent usage options are standalone and do not invoke Git. See the README
-  and docs/agents.md for installation and the ALL export format.
+  Agent usage options run without Git. See docs/agents.md for installation
+  and the legacy standalone ALL stream.
 
 EXAMPLES
 

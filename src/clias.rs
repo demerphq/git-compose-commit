@@ -1,7 +1,10 @@
-//! Write CLIAS responses from a catalog supplied by the calling CLI.
+//! Serve CLIAS queries from a catalog supplied by the calling CLI.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::fs::{self, File};
 use std::io::{self, Write};
+use std::path::Path;
 
 pub const OPTION_PREFIX: &str = "--agent-usage-";
 
@@ -20,39 +23,66 @@ pub struct SupportingFile<'a> {
     pub contents: &'a [u8],
 }
 
-/// Write a response to a standalone query. The CLI handles argument routing
-/// before calling this function. List and export records follow catalog order.
-pub fn write_response(query: &str, skills: &[Skill<'_>], mut out: impl Write) -> io::Result<()> {
+/// Serve a standalone query. Pass the CLIAS arguments without the executable
+/// name. The catalog order determines the order of the skill listing.
+pub fn write_response(
+    args: &[impl AsRef<OsStr>],
+    skills: &[Skill<'_>],
+    mut out: impl Write,
+) -> io::Result<()> {
+    let (query, destination) = match args {
+        [arg] => (arg.as_ref(), None),
+        [first, second] => {
+            let (first, second) = (first.as_ref(), second.as_ref());
+            if let Some(path) = output_directory(second) {
+                (first, Some(path))
+            } else if let Some(path) = output_directory(first) {
+                (second, Some(path))
+            } else {
+                return Err(invalid("agent usage options must be used alone".into()));
+            }
+        }
+        _ => return Err(invalid("expected a standalone agent usage query".into())),
+    };
+    let query = query
+        .to_str()
+        .ok_or_else(|| invalid("invalid agent usage option".into()))?;
     validate_catalog(skills)?;
-    match query.strip_prefix(OPTION_PREFIX) {
-        Some("list-skills") => {
-            for skill in skills {
-                writeln!(out, "{}\t{}", skill.name, skill.description)?;
-            }
+    if query == "--agent-usage-list-skills" && destination.is_none() {
+        for skill in skills {
+            writeln!(out, "{}\t{}", skill.name, skill.description)?;
         }
-        Some("show-skill=ALL") => {
-            out.write_all(b"AGENT-USAGE/1\n")?;
-            for skill in skills {
-                write_file(&mut out, skill.name, "SKILL.md", skill.document)?;
-                for file in skill.files {
-                    write_file(&mut out, skill.name, file.path, file.contents)?;
-                }
-            }
-            out.write_all(b"0 0\n")?;
-        }
-        Some(option) if option.starts_with("show-skill=") => {
-            let name = &option["show-skill=".len()..];
-            let skill = skills
-                .iter()
-                .find(|skill| skill.name == name)
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::NotFound, format!("unknown skill '{name}'"))
-                })?;
-            out.write_all(skill.document)?;
-        }
-        _ => return Err(invalid(format!("unknown agent usage option '{query}'"))),
+        return Ok(());
     }
-    Ok(())
+    let name = query
+        .strip_prefix("--agent-usage-show-skill=")
+        .ok_or_else(|| invalid(format!("invalid agent usage query '{query}'")))?;
+    if let Some(path) = destination {
+        let selected = if name == "ALL" {
+            skills
+        } else {
+            std::slice::from_ref(find_skill(skills, name)?)
+        };
+        return write_directory(path, selected);
+    }
+    out.write_all(find_skill(skills, name)?.document)
+}
+
+fn output_directory(arg: &OsStr) -> Option<&Path> {
+    let bytes = arg
+        .as_encoded_bytes()
+        .strip_prefix(b"--agent-usage-output-dir=")?;
+    // SAFETY: The suffix follows an ASCII prefix in the original OS string.
+    Some(Path::new(unsafe {
+        OsStr::from_encoded_bytes_unchecked(bytes)
+    }))
+}
+
+fn find_skill<'a, 'b>(skills: &'a [Skill<'b>], name: &str) -> io::Result<&'a Skill<'b>> {
+    skills
+        .iter()
+        .find(|skill| skill.name == name)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("unknown skill '{name}'")))
 }
 
 fn validate_catalog(skills: &[Skill<'_>]) -> io::Result<()> {
@@ -103,11 +133,36 @@ fn validate_catalog(skills: &[Skill<'_>]) -> io::Result<()> {
     Ok(())
 }
 
-fn write_file(out: &mut impl Write, name: &str, path: &str, contents: &[u8]) -> io::Result<()> {
-    let path_len = name.len() + 1 + path.len();
-    writeln!(out, "{path_len} {}", contents.len())?;
-    write!(out, "{name}/{path}")?;
-    out.write_all(contents)
+fn write_directory(destination: &Path, skills: &[Skill<'_>]) -> io::Result<()> {
+    fs::create_dir(destination).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("could not create {destination:?}: {error}"),
+        )
+    })?;
+    let result: io::Result<()> = (|| {
+        for skill in skills {
+            let root = destination.join(skill.name);
+            fs::create_dir(&root)?;
+            File::create_new(root.join("SKILL.md"))?.write_all(skill.document)?;
+            for file in skill.files {
+                let path = root.join(file.path);
+                fs::create_dir_all(path.parent().expect("supporting file has a parent"))?;
+                File::create_new(path)?.write_all(file.contents)?;
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let message = match fs::remove_dir_all(destination) {
+            Ok(()) => format!("could not write skills to {destination:?}: {error}"),
+            Err(cleanup) => format!(
+                "could not write skills to {destination:?}: {error}. Cleanup failed: {cleanup}"
+            ),
+        };
+        return Err(io::Error::new(error.kind(), message));
+    }
+    Ok(())
 }
 
 fn invalid(message: String) -> io::Error {

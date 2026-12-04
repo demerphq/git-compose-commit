@@ -85,6 +85,7 @@ reference into its context:
 ```sh
 git-compose-commit --agent-usage-list-skills
 git-compose-commit --agent-usage-show-skill=git-compose-commit
+git-compose-commit --agent-usage-show-skill=ALL --agent-usage-output-dir=./skills
 git-compose-commit --help=tables
 ```
 

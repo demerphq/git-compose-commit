@@ -1,6 +1,6 @@
-//! Side-effect-free discovery of embedded Agent Skills.
+//! Serve embedded Agent Skills before normal command processing.
 use std::ffi::OsString;
-use std::io;
+use std::io::{self, Write};
 
 use crate::clias::{self, Skill, SupportingFile};
 
@@ -59,8 +59,8 @@ const EXTRACTOR: &[SupportingFile<'static>] = &[SupportingFile {
 /// Return None when these are normal CLI arguments.
 pub fn handle(args: &[OsString]) -> Option<Result<(), String>> {
     let is_agent_option = |arg: &OsString| {
-        arg.to_str()
-            .is_some_and(|s| s.starts_with(clias::OPTION_PREFIX))
+        arg.as_encoded_bytes()
+            .starts_with(clias::OPTION_PREFIX.as_bytes())
     };
     let mut index = 0;
     let mut found = false;
@@ -86,10 +86,6 @@ pub fn handle(args: &[OsString]) -> Option<Result<(), String>> {
         return None;
     }
     Some((|| {
-        if args.len() != 1 {
-            return Err("agent usage options must be used alone".to_owned());
-        }
-        let arg = args[0].to_str().ok_or("invalid agent usage option")?;
         let skills: Vec<_> = SKILLS
             .iter()
             .map(|&(name, document)| {
@@ -111,6 +107,32 @@ pub fn handle(args: &[OsString]) -> Option<Result<(), String>> {
                 })
             })
             .collect::<Result<_, _>>()?;
-        clias::write_response(arg, &skills, io::stdout().lock()).map_err(|error| error.to_string())
+        let out = io::stdout().lock();
+        let result = if args.len() == 1 && args[0] == "--agent-usage-show-skill=ALL" {
+            write_legacy_export(&skills, out)
+        } else {
+            clias::write_response(args, &skills, out)
+        };
+        result.map_err(|error| error.to_string())
     })())
+}
+
+fn write_legacy_export(skills: &[Skill<'_>], mut out: impl Write) -> io::Result<()> {
+    out.write_all(b"AGENT-USAGE/1\n")?;
+    for skill in skills {
+        write_record(&mut out, skill.name, "SKILL.md", skill.document)?;
+    }
+    for skill in skills {
+        for file in skill.files {
+            write_record(&mut out, skill.name, file.path, file.contents)?;
+        }
+    }
+    out.write_all(b"0 0\n")
+}
+
+fn write_record(out: &mut impl Write, skill: &str, path: &str, contents: &[u8]) -> io::Result<()> {
+    let path_len = skill.len() + 1 + path.len();
+    writeln!(out, "{path_len} {}", contents.len())?;
+    write!(out, "{skill}/{path}")?;
+    out.write_all(contents)
 }

@@ -13,6 +13,18 @@ git-compose-commit --agent-usage-list-skills
 git-compose-commit --agent-usage-show-skill=git-compose-commit
 ```
 
+## Write skill directories
+
+Write all skills and supporting files to a new directory with CLIAS.
+
+```sh
+git-compose-commit --agent-usage-show-skill=ALL --agent-usage-output-dir=./skills
+```
+
+Use a skill name in place of `ALL` to write just that skill's directory. The
+destination's parent must exist. If the destination already exists, the
+command stops without changing it.
+
 ## Install skill documents
 
 With a POSIX shell, choose the appropriate destination from the table below.
@@ -74,7 +86,11 @@ foreach ($skill in $skills) {
 ```
 
 Restart or reload your agent if it does not discover newly installed skills.
-To install every supporting file as well, from a checkout use:
+
+## Legacy stream
+
+Scripts that use the original `ALL` stdout format can continue to pipe it to
+the extractor. From a checkout, run the following command.
 
 ```sh
 git-compose-commit --agent-usage-show-skill=ALL | \
@@ -105,13 +121,13 @@ directly for any skills it provides.
 - `--agent-usage-list-skills` writes one UTF-8 line per skill with a tab between
   its name and description.
 - `--agent-usage-show-skill=NAME` writes that skill's complete `SKILL.md`.
-- `--agent-usage-show-skill=ALL` exports every skill and its supporting files.
+- Add `--agent-usage-output-dir=DIR` to write `NAME` or `ALL` to a new directory.
 
-These operations are standalone, deterministic, and have no side effects.
-Errors go to stderr with a nonzero exit status. They are mutually exclusive
-with other options, so output is always machine-readable.
+These operations run before normal command processing. Errors go to stderr
+with a nonzero exit status. The standalone `ALL` option keeps its legacy
+stdout format.
 
-### ALL stream, version 1
+### Legacy ALL stream, version 1
 
 The first line is `AGENT-USAGE/1`. Each file then has an ASCII header line
 `PATH_BYTES CONTENT_BYTES`, followed immediately by exactly

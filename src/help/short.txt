@@ -19,3 +19,4 @@ Use --help or --man for the full guide. Focus with --help=TOPIC:
   message, output, tables, lists, footers, charts, flowcharts, visuals,
   bubbles, examples
 Agent skills: --agent-usage-list-skills and --agent-usage-show-skill=NAME
+Add --agent-usage-output-dir=DIR to write NAME or ALL to a new directory.

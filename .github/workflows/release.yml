@@ -60,6 +60,10 @@ jobs:
           "$BINARY" --version
           "$TEXT_BINARY" --version
           "$BINARY" --agent-usage-list-skills
+          "$BINARY" --agent-usage-show-skill=ALL --agent-usage-output-dir=target/clias-all
+          test -f target/clias-all/git-compose-commit/SKILL.md
+          "$TEXT_BINARY" --agent-usage-show-skill=cli-compose-text --agent-usage-output-dir=target/clias-one
+          test -f target/clias-one/cli-compose-text/SKILL.md
           python scripts/package-release.py --version "$VERSION" --target "$TARGET" --binary "$BINARY" --text-binary "$TEXT_BINARY" --out dist
       - name: Check documented PowerShell skill installation
         if: runner.os == 'Windows'

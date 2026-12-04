@@ -658,6 +658,65 @@ fn agent_skills_are_standalone_deterministic_and_extractable() {
 }
 
 #[test]
+fn agent_skills_write_one_or_all_to_a_new_directory() {
+    let repo = TestRepo::new();
+    let args = [
+        "--agent-usage-output-dir=one skill",
+        "--agent-usage-show-skill=git-compose-commit",
+    ];
+    let one = run_composer(repo.path(), &args);
+    assert!(one.status.success(), "{:?}", one.stderr);
+    assert!(one.stdout.is_empty());
+    let destination = repo.path().join("one skill");
+    let document = destination.join("git-compose-commit/SKILL.md");
+    let extractor = destination.join("git-compose-commit/scripts/extract-agent-skills.py");
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 1);
+    assert_eq!(
+        fs::read(&document).unwrap(),
+        include_bytes!("../skills/git-compose-commit/SKILL.md")
+    );
+    assert_eq!(
+        fs::read(extractor).unwrap(),
+        include_bytes!("../scripts/extract-agent-skills.py")
+    );
+
+    fs::write(&document, b"keep this").unwrap();
+    let repeated = run_composer(repo.path(), &args);
+    assert!(!repeated.status.success());
+    assert!(repeated.stdout.is_empty());
+    assert!(!repeated.stderr.is_empty());
+    assert_eq!(fs::read(&document).unwrap(), b"keep this");
+
+    let all = Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
+        .args([
+            "--agent-usage-show-skill=ALL",
+            "--agent-usage-output-dir=all skills",
+        ])
+        .current_dir(repo.path())
+        .output()
+        .unwrap();
+    assert!(all.status.success(), "{:?}", all.stderr);
+    assert!(all.stdout.is_empty());
+    let destination = repo.path().join("all skills");
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 11);
+    assert!(destination.join("cli-compose-text/SKILL.md").is_file());
+
+    let output_arg = "--agent-usage-output-dir=invalid";
+    for args in [
+        vec![output_arg],
+        vec!["--agent-usage-list-skills", output_arg],
+        vec!["--agent-usage-show-skill=missing", output_arg],
+        vec!["--agent-usage-show-skill=ALL", output_arg, "--stdout"],
+        vec!["--agent-usage-show-skill=ALL", output_arg, output_arg],
+    ] {
+        let invalid = run_composer(repo.path(), &args);
+        assert!(!invalid.status.success(), "{args:?}");
+        assert!(invalid.stdout.is_empty());
+        assert!(!repo.path().join("invalid").exists());
+    }
+}
+
+#[test]
 fn compose_text_writes_without_invoking_git_and_matches_wrapper() {
     let repo = TestRepo::new();
     let options = [
