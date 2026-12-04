@@ -635,6 +635,7 @@ fn agent_skills_are_standalone_deterministic_and_extractable() {
         vec!["--agent-usage-show-skill=git-compose-message"],
         vec!["--agent-usage-show-skill="],
         vec!["--agent-usage-list-skills", "--stdout"],
+        vec!["--agent-usage-list-skills", "--"],
         vec!["--agent-usage-unknown"],
     ] {
         let failure = run_composer(repo.path(), &args);
@@ -655,6 +656,13 @@ fn agent_skills_are_standalone_deterministic_and_extractable() {
     );
     assert!(ordinary.status.success());
     assert_eq!(ordinary.stdout, b"--agent-usage-list-skills\n");
+
+    let path = "--agent-usage-list-skills";
+    fs::write(repo.path().join(path), "ordinary pathspec\n").unwrap();
+    run_git(repo.path(), &["add", "--", path]);
+    let committed = run_composer(repo.path(), &["--subject", "Use a pathspec", "--", path]);
+    assert!(committed.status.success(), "{:?}", committed.stderr);
+    assert_eq!(committed_message(repo.path()), "Use a pathspec\n");
 }
 
 #[test]

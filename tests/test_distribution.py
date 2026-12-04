@@ -60,11 +60,16 @@ class DistributionTests(unittest.TestCase):
             zip_path = dist / f"git-compose-commit-v{VERSION}-x86_64-pc-windows-msvc.zip"
             with tarfile.open(tar_path) as archive:
                 tar_readme = archive.extractfile("README.md").read()
+                tar_notices = archive.extractfile("THIRD-PARTY-LICENSES.txt").read()
             with zipfile.ZipFile(zip_path) as archive:
                 zip_readme = archive.read("README.md")
+                zip_notices = archive.read("THIRD-PARTY-LICENSES.txt")
             for readme in (tar_readme, zip_readme):
                 self.assertIn(b"brew install demerphq/tap/git-compose-commit", readme)
                 self.assertNotIn(b"Before the first release", readme)
+            clias_license = (ROOT / "src/clias.LICENSE").read_text().encode()
+            for notices in (tar_notices, zip_notices):
+                self.assertIn(clias_license, notices)
             formula = subprocess.run(["python3", "scripts/render-homebrew.py", str(dist)],
                                      cwd=ROOT, check=True, capture_output=True, text=True).stdout
             self.assertEqual(formula.count("sha256 "), 4)

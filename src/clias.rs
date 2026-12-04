@@ -1,6 +1,6 @@
 //! Serve CLIAS queries from a catalog supplied by the calling CLI.
 
-use std::collections::HashSet;
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -9,7 +9,8 @@ use std::path::Path;
 pub const OPTION_PREFIX: &str = "--agent-usage-";
 
 /// A skill and its supporting files. `document` holds the original `SKILL.md`
-/// bytes. Its frontmatter name matches `name`.
+/// bytes. The caller supplies a valid document with a front matter name that
+/// matches `name`. `description` is the printable ASCII text for the listing.
 pub struct Skill<'a> {
     pub name: &'a str,
     pub description: &'a str,
@@ -25,6 +26,9 @@ pub struct SupportingFile<'a> {
 
 /// Serve a standalone query. Pass the CLIAS arguments without the executable
 /// name. The catalog order determines the order of the skill listing.
+/// Report returned errors on stderr and exit nonzero. For directory writes,
+/// use a trusted destination parent and keep the new tree free of concurrent
+/// modifications until the operation finishes.
 pub fn write_response(
     args: &[impl AsRef<OsStr>],
     skills: &[Skill<'_>],
@@ -58,6 +62,9 @@ pub fn write_response(
         .strip_prefix("--agent-usage-show-skill=")
         .ok_or_else(|| invalid(format!("invalid agent usage query '{query}'")))?;
     if let Some(path) = destination {
+        if path.as_os_str().is_empty() {
+            return Err(invalid("agent usage output directory is empty".into()));
+        }
         let selected = if name == "ALL" {
             skills
         } else {
@@ -90,6 +97,7 @@ fn validate_catalog(skills: &[Skill<'_>]) -> io::Result<()> {
     for skill in skills {
         let name = skill.name;
         if name.len() > 64
+            || !valid_component(name)
             || !name.split('-').all(|part| {
                 !part.is_empty()
                     && part
@@ -102,35 +110,65 @@ fn validate_catalog(skills: &[Skill<'_>]) -> io::Result<()> {
         if !names.insert(name) {
             return Err(invalid(format!("duplicate skill name '{name}'")));
         }
-        if skill.description.trim().is_empty() || skill.description.contains(['\t', '\r', '\n']) {
+        if !skill
+            .description
+            .bytes()
+            .all(|byte| matches!(byte, b' '..=b'~'))
+            || skill.description.bytes().all(|byte| byte == b' ')
+        {
             return Err(invalid(format!("invalid description for skill '{name}'")));
         }
-        let mut paths = HashSet::from(["SKILL.md"]);
-        for file in skill.files {
-            if !file.path.split('/').all(|part| {
-                !matches!(part, "" | "." | "..")
-                    && part
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
-            }) || !paths.insert(file.path)
-            {
-                return Err(invalid(format!(
-                    "invalid or repeated path '{name}/{}'",
-                    file.path
-                )));
-            }
+        validate_paths(skill)?;
+    }
+    Ok(())
+}
+
+fn validate_paths(skill: &Skill<'_>) -> io::Result<()> {
+    let mut entries = HashMap::new();
+    for path in std::iter::once("SKILL.md").chain(skill.files.iter().map(|file| file.path)) {
+        if !path.split('/').all(valid_component) {
+            return Err(invalid(format!("invalid path '{}/{path}'", skill.name)));
         }
-        for path in &paths {
-            for (separator, _) in path.match_indices('/') {
-                if paths.contains(&path[..separator]) {
+        let boundaries = path.match_indices('/').map(|(index, _)| index);
+        for end in boundaries.chain(std::iter::once(path.len())) {
+            let prefix = &path[..end];
+            let is_file = end == path.len();
+            match entries.entry(prefix.to_ascii_lowercase()) {
+                Entry::Vacant(slot) => {
+                    slot.insert((prefix, is_file));
+                }
+                Entry::Occupied(slot) if !is_file && *slot.get() == (prefix, false) => {}
+                Entry::Occupied(_) => {
                     return Err(invalid(format!(
-                        "file used as a directory in '{name}/{path}'"
+                        "conflicting path '{}/{prefix}'",
+                        skill.name
                     )));
                 }
             }
         }
     }
     Ok(())
+}
+
+fn valid_component(component: &str) -> bool {
+    if component.is_empty()
+        || component.ends_with('.')
+        || !component
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+    {
+        return false;
+    }
+    let base = component.split('.').next().unwrap_or_default();
+    !matches!(
+        base.to_ascii_uppercase().as_bytes(),
+        b"CON"
+            | b"PRN"
+            | b"AUX"
+            | b"NUL"
+            | [b'C', b'O', b'M', b'1'..=b'9']
+            | [b'L', b'P', b'T', b'1'..=b'9']
+    )
 }
 
 fn write_directory(destination: &Path, skills: &[Skill<'_>]) -> io::Result<()> {

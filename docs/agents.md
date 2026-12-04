@@ -114,18 +114,20 @@ Do not create a commit solely because this instruction exists.
 
 ## CLIAS queries
 
-Both executables answer standalone CLIAS queries from their shared catalog.
+Both executables answer standalone queries from their shared skill catalog.
 For `git-compose-commit`, these queries address the wrapper itself. Query `git`
-directly for any skills it provides.
+directly for any skills it provides. [CLIAS specification](https://github.com/demerphq/clias)
 
 - `--agent-usage-list-skills` writes one UTF-8 line per skill with a tab between
   its name and description.
 - `--agent-usage-show-skill=NAME` writes that skill's complete `SKILL.md`.
 - Add `--agent-usage-output-dir=DIR` to write `NAME` or `ALL` to a new directory.
 
-These operations run before normal command processing. Errors go to stderr
-with a nonzero exit status. The standalone `ALL` option keeps its legacy
-stdout format.
+These operations run before normal command processing. A CLIAS option before
+`--` must be part of a standalone CLIAS invocation. An argument after `--`
+follows the executable's ordinary argument rules. Errors go to stderr with a
+nonzero exit status. The standalone `ALL` option keeps its legacy stdout
+format.
 
 ### Legacy ALL stream, version 1
 

@@ -33,7 +33,11 @@ files = [(args.binary, binary_name), (args.text_binary, text_binary_name), (Path
 metadata = json.loads(subprocess.check_output(
     ["cargo", "metadata", "--locked", "--offline", "--format-version", "1"], text=True
 ))
-notices = []
+notices = [
+    "\n--- CLIAS (vendored): Unlicense ---\n\n",
+    Path("src/clias.LICENSE").read_text(encoding="utf-8"),
+    "\n",
+]
 for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
     if package["source"] is None:
         continue

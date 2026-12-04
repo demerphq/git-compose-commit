@@ -10,7 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 mod agent_usage;
-// Keep the vendored producer in sync with rust/src/lib.rs in the CLIAS repo.
+// Keep the vendored producer and license in sync with the CLIAS Rust crate.
 mod clias;
 
 const WRAP_WIDTH: usize = 72;
