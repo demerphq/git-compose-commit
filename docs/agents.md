@@ -37,26 +37,24 @@ git-compose-commit --agent-usage-show-skill=ALL --agent-usage-output-dir=.claude
 
 Use a skill name in place of `ALL` to synchronize just that skill. Create the
 destination's parent first. Both executables share a catalog and producer
-identity. Rerun the same command after upgrading or downgrading either
-executable. Unchanged skills keep their files. A change of version replaces
-the whole skill directory when its ownership and digests match the installed
-manifest. Local edits or an installation owned by another producer cause a
-conflict.
+identity. Rerun the same command after upgrading either executable.
+
+Each installed skill has a one-line `.clias` marker naming the producer and
+the skill's version. A skill at the same or a newer version is left alone. An
+older one is deleted and rewritten, so local edits to a managed skill are lost
+when it is upgraded. A directory without the marker, or with another
+producer's, is a conflict and nothing is written. To downgrade, delete the
+skill directory and rerun the command.
 
 ### Migrate a manual or legacy installation
 
-Copies made with `--agent-usage-show-skill=NAME` or the legacy extractor are
-unmanaged. Move the relevant skill directories to a backup outside the
-agent's skill search paths, then run the synchronization command for those
-skills. Keep the backup if it contains local edits you want to refer to.
+Copies made with `--agent-usage-show-skill=NAME`, the legacy extractor, or
+version 0.3.0 have no marker. Move the relevant skill directories to a backup
+outside the agent's skill search paths, then run the synchronization command
+for those skills. Keep the backup if it contains local edits you want to refer
+to.
 
 Restart or reload your agent if it does not discover newly installed skills.
-
-### Recover after an interruption
-
-If `.clias-update` remains in the destination, confirm synchronization has
-stopped. Back up the destination and recover any previous skill directories
-before moving the workspace aside and rerunning the command. [CLIAS manual recovery](https://github.com/demerphq/clias#replacement-and-recovery)
 
 ## Legacy stream
 
@@ -105,9 +103,10 @@ follows the executable's ordinary argument rules. Errors go to stderr with a
 nonzero exit status. The [legacy stream](#legacy-stream) has its own
 single-argument form.
 
-When changing a bundled skill document or its supporting files, change that
-skill's `metadata.version` in `SKILL.md`. The legacy extractor belongs to the
-`git-compose-commit` skill.
+When changing a bundled skill document or its supporting files, raise that
+skill's numeric `metadata.version` in `SKILL.md`, for example from `1` to `2`.
+Installed copies are replaced only by a higher version. The legacy extractor
+belongs to the `git-compose-commit` skill.
 
 ### Legacy ALL stream, version 1
 

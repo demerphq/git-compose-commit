@@ -31,14 +31,20 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             files = list((Path(tmp) / ".agents/skills").glob("*/SKILL.md"))
             self.assertEqual(len(files), 11)
-            self.assertTrue(all(path.with_name(".clias-install.json").is_file() for path in files))
+            self.assertTrue(all(path.with_name(".clias").is_file() for path in files))
             before = {path: path.read_bytes() for path in files}
             result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(before, {path: path.read_bytes() for path in files})
 
+            # The same version is left alone, so a local edit survives a rerun.
             files[0].write_bytes(b"local change")
             before[files[0]] = b"local change"
+            result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(before, {path: path.read_bytes() for path in files})
+
+            files[0].with_name(".clias").unlink()
             result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(before, {path: path.read_bytes() for path in files})
@@ -54,7 +60,7 @@ class DistributionTests(unittest.TestCase):
             backup = existing.parent.rename(Path(tmp) / "prior-installation")
             result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(existing.with_name(".clias-install.json").is_file())
+            self.assertTrue(existing.with_name(".clias").is_file())
             self.assertEqual((backup / "SKILL.md").read_text(), "keep this")
 
     def test_artifacts_and_shell_installer(self):

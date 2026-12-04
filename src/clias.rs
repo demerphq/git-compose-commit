@@ -1,13 +1,17 @@
 //! Serve CLIAS queries from a catalog supplied by the calling CLI.
 
+use std::cmp::Ordering;
 use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::ffi::OsStr;
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
-mod install;
-
 pub const OPTION_PREFIX: &str = "--agent-usage-";
+
+/// The marker file that records which producer and version wrote a skill
+/// directory.
+pub const MARKER: &str = ".clias";
 
 /// A producer's stable identity and its skills in listing order.
 pub struct Catalog<'a> {
@@ -16,9 +20,9 @@ pub struct Catalog<'a> {
 }
 
 /// A skill and its supporting files. `document` holds the original `SKILL.md`
-/// bytes. Its front matter name and `metadata.version` match `name` and
-/// `version`. The caller supplies the document and its metadata. `description`
-/// is the printable ASCII text for the listing.
+/// bytes. `version` is dot-separated decimal integers, such as `1` or
+/// `0.3.1`, and should match the document's `metadata.version`.
+/// `description` is the one-line text for the listing; prefer printable ASCII.
 pub struct Skill<'a> {
     pub name: &'a str,
     pub version: &'a str,
@@ -35,9 +39,7 @@ pub struct SupportingFile<'a> {
 
 /// Serve a standalone query. Pass the CLIAS arguments without the executable
 /// name. The catalog order determines the order of the skill listing.
-/// Report returned errors on stderr and exit nonzero. For directory writes,
-/// use a trusted destination parent and keep the tree free of concurrent
-/// modifications until the operation finishes.
+/// Report returned errors on stderr and exit nonzero.
 pub fn write_response(
     args: &[impl AsRef<OsStr>],
     catalog: &Catalog<'_>,
@@ -71,18 +73,18 @@ pub fn write_response(
     let name = query
         .strip_prefix("--agent-usage-show-skill=")
         .ok_or_else(|| invalid(format!("invalid agent usage query '{query}'")))?;
-    if let Some(path) = destination {
-        if path.as_os_str().is_empty() {
-            return Err(invalid("agent usage output directory is empty".into()));
-        }
-        let selected = if name == "ALL" {
-            skills
-        } else {
-            std::slice::from_ref(find_skill(skills, name)?)
-        };
-        return install::synchronize(path, catalog.producer, selected);
+    let Some(path) = destination else {
+        return out.write_all(find_skill(skills, name)?.document);
+    };
+    if path.as_os_str().is_empty() {
+        return Err(invalid("agent usage output directory is empty".into()));
     }
-    out.write_all(find_skill(skills, name)?.document)
+    let selected = if name == "ALL" {
+        skills
+    } else {
+        std::slice::from_ref(find_skill(skills, name)?)
+    };
+    write_directory(path, catalog.producer, selected)
 }
 
 fn output_directory(arg: &OsStr) -> Option<&Path> {
@@ -102,9 +104,98 @@ fn find_skill<'a, 'b>(skills: &'a [Skill<'b>], name: &str) -> io::Result<&'a Ski
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("unknown skill '{name}'")))
 }
 
+/// Write each selected skill whose installed copy is absent or older. Every
+/// conflict is reported before any directory changes.
+fn write_directory(destination: &Path, producer: &str, skills: &[Skill<'_>]) -> io::Result<()> {
+    match fs::create_dir(destination) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && destination.is_dir() => {}
+        result => result.map_err(|error| context(error, destination))?,
+    }
+    let mut pending = Vec::new();
+    for skill in skills {
+        let root = destination.join(skill.name);
+        let installed = match installed_version(&root, producer)? {
+            None => false,
+            Some(version) if compare_versions(&version, skill.version) == Ordering::Less => true,
+            Some(_) => continue,
+        };
+        pending.push((skill, root, installed));
+    }
+    for (skill, root, installed) in pending {
+        if installed {
+            fs::remove_dir_all(&root).map_err(|error| context(error, &root))?;
+        }
+        if let Err(error) = write_skill(&root, producer, skill) {
+            let _ = fs::remove_dir_all(&root);
+            return Err(context(error, &root));
+        }
+    }
+    Ok(())
+}
+
+/// Return the version this producer installed at `root`, or None when the
+/// directory is absent. Anything else at `root` is a conflict.
+fn installed_version(root: &Path, producer: &str) -> io::Result<Option<String>> {
+    match fs::symlink_metadata(root) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(context(error, root)),
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Err(conflict(root, "is not a directory")),
+    }
+    let marker = fs::read(root.join(MARKER)).map_err(|_| conflict(root, "has no CLIAS marker"))?;
+    let marker = String::from_utf8_lossy(&marker);
+    let line = marker.trim_end_matches(['\r', '\n']);
+    match line.split_once(' ') {
+        Some((owner, version)) if owner == producer && valid_version(version) => {
+            Ok(Some(version.into()))
+        }
+        Some((owner, _)) if owner != producer => Err(conflict(root, "belongs to another producer")),
+        _ => Err(conflict(root, "has an invalid CLIAS marker")),
+    }
+}
+
+fn write_skill(root: &Path, producer: &str, skill: &Skill<'_>) -> io::Result<()> {
+    fs::create_dir(root)?;
+    let files = std::iter::once(("SKILL.md", skill.document))
+        .chain(skill.files.iter().map(|file| (file.path, file.contents)));
+    for (path, contents) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("skill file has a parent"))?;
+        File::create_new(path)?.write_all(contents)?;
+    }
+    // Write the marker last, so an interrupted write is never mistaken for a
+    // complete installation.
+    let marker = format!("{producer} {}\n", skill.version);
+    File::create_new(root.join(MARKER))?.write_all(marker.as_bytes())
+}
+
+/// Compare dot-separated decimal versions numerically. Missing components
+/// count as zero, so `1` equals `1.0`.
+fn compare_versions(left: &str, right: &str) -> Ordering {
+    let (mut left, mut right) = (left.split('.'), right.split('.'));
+    loop {
+        let (a, b) = match (left.next(), right.next()) {
+            (None, None) => return Ordering::Equal,
+            (a, b) => (a.unwrap_or("0"), b.unwrap_or("0")),
+        };
+        let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
+        let order = a.len().cmp(&b.len()).then_with(|| a.cmp(b));
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+}
+
+fn valid_version(version: &str) -> bool {
+    version
+        .split('.')
+        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 fn validate_catalog(catalog: &Catalog<'_>) -> io::Result<()> {
-    if catalog.producer.is_empty() {
-        return Err(invalid("agent usage producer identity is empty".into()));
+    let producer = catalog.producer;
+    if producer.is_empty() || !producer.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(invalid(format!("invalid producer identity '{producer}'")));
     }
     let mut names = HashSet::new();
     for skill in catalog.skills {
@@ -123,15 +214,15 @@ fn validate_catalog(catalog: &Catalog<'_>) -> io::Result<()> {
         if !names.insert(name) {
             return Err(invalid(format!("duplicate skill name '{name}'")));
         }
-        if skill.version.is_empty() {
-            return Err(invalid(format!("missing version for skill '{name}'")));
+        if !valid_version(skill.version) {
+            return Err(invalid(format!(
+                "invalid version '{}' for skill '{name}'",
+                skill.version
+            )));
         }
-        if !skill
-            .description
-            .bytes()
-            .all(|byte| matches!(byte, b' '..=b'~'))
-            || skill.description.bytes().all(|byte| byte == b' ')
-        {
+        // ASCII is recommended, not required. A record must stay on one line
+        // with a single TAB separator.
+        if skill.description.chars().any(char::is_control) || skill.description.trim().is_empty() {
             return Err(invalid(format!("invalid description for skill '{name}'")));
         }
         validate_paths(name, skill.files.iter().map(|file| file.path))?;
@@ -139,9 +230,11 @@ fn validate_catalog(catalog: &Catalog<'_>) -> io::Result<()> {
     Ok(())
 }
 
+/// Reject paths that are unsafe or that would collide on a case-insensitive
+/// file system, including clashes with `SKILL.md` and the marker.
 fn validate_paths<'a>(name: &str, paths: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
     let mut entries = HashMap::new();
-    for path in ["SKILL.md", install::MANIFEST].into_iter().chain(paths) {
+    for path in ["SKILL.md", MARKER].into_iter().chain(paths) {
         if !path.split('/').all(valid_component) {
             return Err(invalid(format!("invalid path '{name}/{path}'")));
         }
@@ -184,6 +277,39 @@ fn valid_component(component: &str) -> bool {
     )
 }
 
+fn conflict(root: &Path, reason: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!("{root:?} {reason}; move it aside to install this skill"),
+    )
+}
+
+fn context(error: io::Error, path: &Path) -> io::Error {
+    io::Error::new(error.kind(), format!("{path:?}: {error}"))
+}
+
 fn invalid(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compare_versions;
+    use std::cmp::Ordering::*;
+
+    #[test]
+    fn versions_compare_numerically() {
+        for (left, right, order) in [
+            ("1", "1", Equal),
+            ("1", "1.0", Equal),
+            ("01", "1", Equal),
+            ("1", "2", Less),
+            ("1.9", "1.10", Less),
+            ("2", "1.99", Greater),
+            ("0.3", "0.3.1", Less),
+            ("123456789012345678901234567890", "9", Greater),
+        ] {
+            assert_eq!(compare_versions(left, right), order, "{left} vs {right}");
+        }
+    }
 }

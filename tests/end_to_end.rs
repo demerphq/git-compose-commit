@@ -695,11 +695,10 @@ fn agent_skills_synchronize_one_or_all_skills() {
         fs::read(extractor).unwrap(),
         include_bytes!("../scripts/extract-agent-skills.py")
     );
-    let manifest = destination.join("git-compose-commit/.clias-install.json");
-    let metadata: serde_json::Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+    let marker = destination.join("git-compose-commit/.clias");
     assert_eq!(
-        metadata["producer"],
-        "github.com/demerphq/git-compose-commit"
+        fs::read(&marker).unwrap(),
+        b"github.com/demerphq/git-compose-commit 1\n"
     );
 
     let repeated = Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
@@ -710,6 +709,8 @@ fn agent_skills_synchronize_one_or_all_skills() {
     assert!(repeated.status.success(), "{:?}", repeated.stderr);
     assert!(repeated.stdout.is_empty());
 
+    // Without its marker, the directory no longer belongs to the tool.
+    fs::remove_file(&marker).unwrap();
     fs::write(&document, b"keep this").unwrap();
     let repeated = run_composer(repo.path(), &args);
     assert!(!repeated.status.success());
