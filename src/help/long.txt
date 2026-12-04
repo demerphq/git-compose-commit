@@ -186,7 +186,7 @@ ALIASES, DEFAULTS, AND HELP
   --version            Show the installed package version
   --agent-usage-list-skills       List embedded agent skills and descriptions
   --agent-usage-show-skill=NAME   Print the skill's SKILL.md
-  --agent-usage-output-dir=DIR    With show-skill, write NAME or ALL to new DIR
+  --agent-usage-output-dir=DIR    With show-skill, sync NAME or ALL into DIR
 
   Agent usage options run without Git. See docs/agents.md for installation
   and the legacy standalone ALL stream.

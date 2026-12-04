@@ -2,17 +2,26 @@
 
 use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::ffi::OsStr;
-use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
+mod install;
+
 pub const OPTION_PREFIX: &str = "--agent-usage-";
 
+/// A producer's stable identity and its skills in listing order.
+pub struct Catalog<'a> {
+    pub producer: &'a str,
+    pub skills: &'a [Skill<'a>],
+}
+
 /// A skill and its supporting files. `document` holds the original `SKILL.md`
-/// bytes. The caller supplies a valid document with a front matter name that
-/// matches `name`. `description` is the printable ASCII text for the listing.
+/// bytes. Its front matter name and `metadata.version` match `name` and
+/// `version`. The caller supplies the document and its metadata. `description`
+/// is the printable ASCII text for the listing.
 pub struct Skill<'a> {
     pub name: &'a str,
+    pub version: &'a str,
     pub description: &'a str,
     pub document: &'a [u8],
     pub files: &'a [SupportingFile<'a>],
@@ -27,11 +36,11 @@ pub struct SupportingFile<'a> {
 /// Serve a standalone query. Pass the CLIAS arguments without the executable
 /// name. The catalog order determines the order of the skill listing.
 /// Report returned errors on stderr and exit nonzero. For directory writes,
-/// use a trusted destination parent and keep the new tree free of concurrent
+/// use a trusted destination parent and keep the tree free of concurrent
 /// modifications until the operation finishes.
 pub fn write_response(
     args: &[impl AsRef<OsStr>],
-    skills: &[Skill<'_>],
+    catalog: &Catalog<'_>,
     mut out: impl Write,
 ) -> io::Result<()> {
     let (query, destination) = match args {
@@ -51,7 +60,8 @@ pub fn write_response(
     let query = query
         .to_str()
         .ok_or_else(|| invalid("invalid agent usage option".into()))?;
-    validate_catalog(skills)?;
+    validate_catalog(catalog)?;
+    let skills = catalog.skills;
     if query == "--agent-usage-list-skills" && destination.is_none() {
         for skill in skills {
             writeln!(out, "{}\t{}", skill.name, skill.description)?;
@@ -70,7 +80,7 @@ pub fn write_response(
         } else {
             std::slice::from_ref(find_skill(skills, name)?)
         };
-        return write_directory(path, selected);
+        return install::synchronize(path, catalog.producer, selected);
     }
     out.write_all(find_skill(skills, name)?.document)
 }
@@ -92,9 +102,12 @@ fn find_skill<'a, 'b>(skills: &'a [Skill<'b>], name: &str) -> io::Result<&'a Ski
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("unknown skill '{name}'")))
 }
 
-fn validate_catalog(skills: &[Skill<'_>]) -> io::Result<()> {
+fn validate_catalog(catalog: &Catalog<'_>) -> io::Result<()> {
+    if catalog.producer.is_empty() {
+        return Err(invalid("agent usage producer identity is empty".into()));
+    }
     let mut names = HashSet::new();
-    for skill in skills {
+    for skill in catalog.skills {
         let name = skill.name;
         if name.len() > 64
             || !valid_component(name)
@@ -110,6 +123,9 @@ fn validate_catalog(skills: &[Skill<'_>]) -> io::Result<()> {
         if !names.insert(name) {
             return Err(invalid(format!("duplicate skill name '{name}'")));
         }
+        if skill.version.is_empty() {
+            return Err(invalid(format!("missing version for skill '{name}'")));
+        }
         if !skill
             .description
             .bytes()
@@ -118,16 +134,16 @@ fn validate_catalog(skills: &[Skill<'_>]) -> io::Result<()> {
         {
             return Err(invalid(format!("invalid description for skill '{name}'")));
         }
-        validate_paths(skill)?;
+        validate_paths(name, skill.files.iter().map(|file| file.path))?;
     }
     Ok(())
 }
 
-fn validate_paths(skill: &Skill<'_>) -> io::Result<()> {
+fn validate_paths<'a>(name: &str, paths: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
     let mut entries = HashMap::new();
-    for path in std::iter::once("SKILL.md").chain(skill.files.iter().map(|file| file.path)) {
+    for path in ["SKILL.md", install::MANIFEST].into_iter().chain(paths) {
         if !path.split('/').all(valid_component) {
-            return Err(invalid(format!("invalid path '{}/{path}'", skill.name)));
+            return Err(invalid(format!("invalid path '{name}/{path}'")));
         }
         let boundaries = path.match_indices('/').map(|(index, _)| index);
         for end in boundaries.chain(std::iter::once(path.len())) {
@@ -139,10 +155,7 @@ fn validate_paths(skill: &Skill<'_>) -> io::Result<()> {
                 }
                 Entry::Occupied(slot) if !is_file && *slot.get() == (prefix, false) => {}
                 Entry::Occupied(_) => {
-                    return Err(invalid(format!(
-                        "conflicting path '{}/{prefix}'",
-                        skill.name
-                    )));
+                    return Err(invalid(format!("conflicting path '{name}/{prefix}'")));
                 }
             }
         }
@@ -169,38 +182,6 @@ fn valid_component(component: &str) -> bool {
             | [b'C', b'O', b'M', b'1'..=b'9']
             | [b'L', b'P', b'T', b'1'..=b'9']
     )
-}
-
-fn write_directory(destination: &Path, skills: &[Skill<'_>]) -> io::Result<()> {
-    fs::create_dir(destination).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!("could not create {destination:?}: {error}"),
-        )
-    })?;
-    let result: io::Result<()> = (|| {
-        for skill in skills {
-            let root = destination.join(skill.name);
-            fs::create_dir(&root)?;
-            File::create_new(root.join("SKILL.md"))?.write_all(skill.document)?;
-            for file in skill.files {
-                let path = root.join(file.path);
-                fs::create_dir_all(path.parent().expect("supporting file has a parent"))?;
-                File::create_new(path)?.write_all(file.contents)?;
-            }
-        }
-        Ok(())
-    })();
-    if let Err(error) = result {
-        let message = match fs::remove_dir_all(destination) {
-            Ok(()) => format!("could not write skills to {destination:?}: {error}"),
-            Err(cleanup) => format!(
-                "could not write skills to {destination:?}: {error}. Cleanup failed: {cleanup}"
-            ),
-        };
-        return Err(io::Error::new(error.kind(), message));
-    }
-    Ok(())
 }
 
 fn invalid(message: String) -> io::Error {

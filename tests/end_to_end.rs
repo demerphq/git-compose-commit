@@ -582,6 +582,14 @@ fn agent_skills_are_standalone_deterministic_and_extractable() {
             lines.next(),
             Some(format!("description: {description}").as_str())
         );
+        assert_eq!(lines.next(), Some("metadata:"));
+        let version = lines.next().unwrap();
+        assert!(!version
+            .strip_prefix("  version: \"")
+            .unwrap()
+            .strip_suffix('"')
+            .unwrap()
+            .is_empty());
         assert_eq!(lines.next(), Some("---"));
         assert!(shown.stderr.is_empty());
         let text_shown = Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
@@ -666,7 +674,7 @@ fn agent_skills_are_standalone_deterministic_and_extractable() {
 }
 
 #[test]
-fn agent_skills_write_one_or_all_to_a_new_directory() {
+fn agent_skills_synchronize_one_or_all_skills() {
     let repo = TestRepo::new();
     let args = [
         "--agent-usage-output-dir=one skill",
@@ -687,6 +695,20 @@ fn agent_skills_write_one_or_all_to_a_new_directory() {
         fs::read(extractor).unwrap(),
         include_bytes!("../scripts/extract-agent-skills.py")
     );
+    let manifest = destination.join("git-compose-commit/.clias-install.json");
+    let metadata: serde_json::Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+    assert_eq!(
+        metadata["producer"],
+        "github.com/demerphq/git-compose-commit"
+    );
+
+    let repeated = Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
+        .args(args)
+        .current_dir(repo.path())
+        .output()
+        .unwrap();
+    assert!(repeated.status.success(), "{:?}", repeated.stderr);
+    assert!(repeated.stdout.is_empty());
 
     fs::write(&document, b"keep this").unwrap();
     let repeated = run_composer(repo.path(), &args);

@@ -1,6 +1,8 @@
 ---
 name: cli-compose-visuals
 description: Add optional banners, badges, and stamps to composed text.
+metadata:
+  version: "1"
 ---
 
 # Visual decorations

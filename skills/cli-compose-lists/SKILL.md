@@ -1,6 +1,8 @@
 ---
 name: cli-compose-lists
 description: Compose numbered, bulleted, nested, and checklist items in text.
+metadata:
+  version: "1"
 ---
 
 # Lists

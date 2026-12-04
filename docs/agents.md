@@ -13,17 +13,22 @@ git-compose-commit --agent-usage-list-skills
 git-compose-commit --agent-usage-show-skill=git-compose-commit
 ```
 
-## Write skill directories
+## Synchronize skill directories
 
-Write all skills and supporting files to a new directory with CLIAS.
+Install or synchronize all skills and supporting files with CLIAS.
 
 ```sh
 git-compose-commit --agent-usage-show-skill=ALL --agent-usage-output-dir=./skills
 ```
 
-Use a skill name in place of `ALL` to write just that skill's directory. The
-destination's parent must exist. If the destination already exists, the
-command stops without changing it.
+Use a skill name in place of `ALL` to synchronize just that skill's directory.
+The destination's parent must exist. The executables share a catalog and
+producer identity, so either can synchronize the other's installations.
+An unchanged skill keeps its files. A different version replaces the whole
+skill directory if its installed files match the CLIAS manifest. The command
+refuses to overwrite a locally edited skill or one installed manually or by
+another producer. For older manual installs, move the skill directory aside
+before using this command.
 
 ## Install skill documents
 
@@ -125,13 +130,17 @@ directly for any skills it provides. [CLIAS specification](https://github.com/de
 - `--agent-usage-list-skills` writes one ASCII line per skill with a tab
   between its name and its printable ASCII description.
 - `--agent-usage-show-skill=NAME` writes that skill's complete `SKILL.md`.
-- Add `--agent-usage-output-dir=DIR` to write `NAME` or `ALL` to a new directory.
+- Add `--agent-usage-output-dir=DIR` to synchronize `NAME` or `ALL` in `DIR`.
 
 These operations run before normal command processing. A CLIAS option before
 `--` must be part of a standalone CLIAS invocation. An argument after `--`
 follows the executable's ordinary argument rules. Errors go to stderr with a
 nonzero exit status. The [legacy stream](#legacy-stream) has its own
 single-argument form.
+
+When changing a bundled skill document or its supporting files, change that
+skill's `metadata.version` in `SKILL.md`. The legacy extractor belongs to the
+`git-compose-commit` skill.
 
 ### Legacy ALL stream, version 1
 

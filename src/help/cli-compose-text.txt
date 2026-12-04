@@ -16,4 +16,4 @@ Use --help=TOPIC for the shared reference and examples (which show the Git
 wrapper), or git-compose-commit --help for the complete guide.
 
 Agent skills: --agent-usage-list-skills and --agent-usage-show-skill=NAME
-Add --agent-usage-output-dir=DIR to write NAME or ALL to a new directory.
+Add --agent-usage-output-dir=DIR to synchronize NAME or ALL in DIR.

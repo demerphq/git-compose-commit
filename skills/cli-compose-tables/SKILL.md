@@ -1,6 +1,8 @@
 ---
 name: cli-compose-tables
 description: Use compact tables when comparing structured values in composed text.
+metadata:
+  version: "1"
 ---
 
 # Tables

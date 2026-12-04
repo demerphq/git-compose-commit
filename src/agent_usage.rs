@@ -2,7 +2,9 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 
-use crate::clias::{self, Skill, SupportingFile};
+use crate::clias::{self, Catalog, Skill, SupportingFile};
+
+const PRODUCER: &str = "github.com/demerphq/git-compose-commit";
 
 const SKILLS: &[(&str, &str)] = &[
     (
@@ -89,14 +91,20 @@ pub fn handle(args: &[OsString]) -> Option<Result<(), String>> {
         let skills: Vec<_> = SKILLS
             .iter()
             .map(|&(name, document)| {
-                let description = document
-                    .lines()
-                    .skip(1)
-                    .take_while(|line| *line != "---")
+                let front_matter = document.lines().skip(1).take_while(|line| *line != "---");
+                let description = front_matter
+                    .clone()
                     .find_map(|line| line.strip_prefix("description: "))
                     .ok_or_else(|| format!("missing description for skill '{name}'"))?;
+                let version = front_matter
+                    .skip_while(|line| *line != "metadata:")
+                    .skip(1)
+                    .take_while(|line| line.starts_with("  "))
+                    .find_map(|line| line.strip_prefix("  version: \"")?.strip_suffix('"'))
+                    .ok_or_else(|| format!("missing version for skill '{name}'"))?;
                 Ok::<_, String>(Skill {
                     name,
+                    version,
                     description,
                     document: document.as_bytes(),
                     files: if name == "git-compose-commit" {
@@ -111,7 +119,11 @@ pub fn handle(args: &[OsString]) -> Option<Result<(), String>> {
         let result = if args.len() == 1 && args[0] == "--agent-usage-show-skill=ALL" {
             write_legacy_export(&skills, out)
         } else {
-            clias::write_response(args, &skills, out)
+            let catalog = Catalog {
+                producer: PRODUCER,
+                skills: &skills,
+            };
+            clias::write_response(args, &catalog, out)
         };
         result.map_err(|error| error.to_string())
     })())

@@ -1,6 +1,8 @@
 ---
 name: cli-compose-text
 description: Compose structured, wrapped text from command-line arguments without invoking Git.
+metadata:
+  version: "1"
 ---
 
 # Compose structured text

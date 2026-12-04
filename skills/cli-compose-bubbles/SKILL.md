@@ -1,6 +1,8 @@
 ---
 name: cli-compose-bubbles
 description: Add optional speech or thought bubbles to composed text.
+metadata:
+  version: "1"
 ---
 
 # Bubbles

@@ -1,6 +1,8 @@
 ---
 name: cli-compose-output
 description: Write composed text to stdout or a file, or prepare it for Git.
+metadata:
+  version: "1"
 ---
 
 # Output

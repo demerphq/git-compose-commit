@@ -1,6 +1,8 @@
 ---
 name: cli-compose-charts
 description: Add bar charts, sparklines, or progress bars to composed text.
+metadata:
+  version: "1"
 ---
 
 # Charts

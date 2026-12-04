@@ -1,6 +1,8 @@
 ---
 name: cli-compose-footers
 description: Add numbered references and footnotes to composed text.
+metadata:
+  version: "1"
 ---
 
 # Footers

@@ -1,6 +1,8 @@
 ---
 name: cli-compose-flowcharts
 description: Illustrate linear or branching processes with text flowcharts.
+metadata:
+  version: "1"
 ---
 
 # Flowcharts

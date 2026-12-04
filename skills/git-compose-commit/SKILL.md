@@ -1,6 +1,8 @@
 ---
 name: git-compose-commit
 description: Compose structured Git commit messages with git-compose-commit when a commit is authorized.
+metadata:
+  version: "1"
 ---
 
 # Compose a commit message

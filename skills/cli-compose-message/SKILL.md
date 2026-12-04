@@ -1,6 +1,8 @@
 ---
 name: cli-compose-message
 description: Compose wrapped prose, headings, fields and callouts from CLI arguments.
+metadata:
+  version: "1"
 ---
 
 # Compose the text
