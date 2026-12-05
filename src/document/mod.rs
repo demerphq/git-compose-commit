@@ -103,6 +103,8 @@ pub(crate) struct Doc {
     pub(crate) blocks: Vec<Block>,
     /// Top-level blocks, with headings already nesting their sections.
     pub(crate) roots: Vec<usize>,
+    /// Plain text read with the markdown model; new text is written plain.
+    pub(crate) plain: bool,
 }
 
 impl Doc {
@@ -116,6 +118,7 @@ impl Doc {
             src,
             blocks,
             roots: Vec::new(),
+            plain: false,
         };
         doc.roots = doc.nest_sections(flat);
         doc

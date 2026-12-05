@@ -48,6 +48,7 @@ struct Loaded {
     crlf: bool,
     added_newline: bool,
     format: DocFormat,
+    plain: bool,
     embedded_pod: bool,
 }
 
@@ -73,19 +74,23 @@ impl Loaded {
             .unwrap_or("")
             .to_ascii_lowercase();
         let perl_source = matches!(extension.as_str(), "pm" | "pl" | "t" | "pmc");
+        let plain = match format {
+            Some(requested) => requested == Format::Plain,
+            None => extension == "txt",
+        };
         let format = match format {
             Some(Format::Markdown) => DocFormat::Markdown,
             Some(Format::Pod) => DocFormat::Pod,
-            Some(Format::Plain) => {
-                return Err("documents must be markdown or pod; plain text has no structure".into())
-            }
+            // The composer's plain output is close to markdown: paragraphs
+            // separated by blank lines, and lists with markdown markers.
+            Some(Format::Plain) => DocFormat::Markdown,
             None => match extension.as_str() {
-                "md" | "markdown" | "mdown" | "mkd" => DocFormat::Markdown,
+                "md" | "markdown" | "mdown" | "mkd" | "txt" => DocFormat::Markdown,
                 "pod" => DocFormat::Pod,
                 _ if perl_source => DocFormat::Pod,
                 _ => {
                     return Err(format!(
-                        "cannot tell the format of {name}; pass --format markdown or --format pod"
+                        "cannot tell the format of {name}; pass --format markdown, pod or plain"
                     ))
                 }
             },
@@ -97,12 +102,15 @@ impl Loaded {
             crlf,
             added_newline,
             format,
+            plain,
             embedded_pod: perl_source,
         })
     }
 
     fn doc(&self) -> Doc {
-        Doc::parse(self.format, self.src.clone(), self.embedded_pod)
+        let mut doc = Doc::parse(self.format, self.src.clone(), self.embedded_pod);
+        doc.plain = self.plain;
+        doc
     }
 
     /// Restore the file's own line endings and final newline.
@@ -171,6 +179,8 @@ enum Action {
     Append,
     Delete,
     Reflow,
+    Done,
+    Todo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,11 +319,13 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
             "--append" => Some(Action::Append),
             "--delete" => Some(Action::Delete),
             "--reflow" => Some(Action::Reflow),
+            "--done" => Some(Action::Done),
+            "--todo" => Some(Action::Todo),
             _ => None,
         };
         if let Some(chosen) = chosen {
             if action.replace(chosen).is_some() {
-                return Err("choose one of --show, --replace, --before, --after, --append, --delete or --reflow".into());
+                return Err(ACTION_CHOICES.into());
             }
             continue;
         }
@@ -333,7 +345,7 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
     let file = file.ok_or("edit requires a FILE")?;
     let selector = selector.ok_or("edit requires --at SELECTOR")?;
     let action = action.ok_or(
-        "edit requires an action: --show, --replace, --before, --after, --append, --delete or --reflow",
+        "edit requires an action: --show, --replace, --before, --after, --append, --delete, --reflow, --done or --todo",
     )?;
     let takes_content = matches!(
         action,
@@ -378,6 +390,7 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
             return Ok(ExitCode::SUCCESS);
         }
         Action::Delete => vec![delete(&doc, target)],
+        Action::Done | Action::Todo => vec![mark(&doc, target, action == Action::Done)?],
         Action::Reflow => reflow_splices(&doc, &doc.prose_within(target), &ctx)?,
         _ => {
             let sections = parsed.expect("content was parsed").sections;
@@ -400,6 +413,7 @@ pub(super) fn render_ctx(
         nowrap: width.is_none(),
         charset,
         format: match doc.format {
+            DocFormat::Markdown if doc.plain => Format::Plain,
             DocFormat::Markdown => Format::Markdown,
             DocFormat::Pod => Format::Pod,
         },
@@ -873,6 +887,30 @@ fn append_child_items(
             format!("\n{}\n", format_pod_list(&entries, ctx)),
         )),
     }
+}
+
+const ACTION_CHOICES: &str = "choose one of --show, --replace, --before, --after, --append, --delete, --reflow, --done or --todo";
+
+/// Tick or clear an item's checkbox, adding one if it has none, without
+/// touching the item's text.
+fn mark(doc: &Doc, target: usize, done: bool) -> Result<Splice, String> {
+    let block = &doc.blocks[target];
+    if block.kind != Kind::Item || doc.format != DocFormat::Markdown {
+        return Err("--done and --todo apply to markdown list items".into());
+    }
+    let info = block.item.as_ref().expect("an item");
+    let line = whole_lines(&doc.src, block.range.start..block.range.start + 1);
+    let box_at = (info.marker_offset + info.marker_width).min(line.end);
+    let text = if done { "[x]" } else { "[ ]" };
+    let (from, to, insert) = match info.checkbox {
+        Some(_) => (box_at, box_at + 3, text.to_owned()),
+        None => (box_at, box_at, format!("{text} ")),
+    };
+    let src = &doc.src;
+    Ok(Splice {
+        range: line.clone(),
+        text: format!("{}{insert}{}", &src[line.start..from], &src[to..line.end]),
+    })
 }
 
 fn delete(doc: &Doc, target: usize) -> Splice {

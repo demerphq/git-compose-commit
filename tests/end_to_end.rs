@@ -828,3 +828,22 @@ fn compose_text_writes_without_invoking_git_and_matches_wrapper() {
     assert!(literal.status.success());
     assert_eq!(literal.stdout, b"--stdout\n");
 }
+
+#[test]
+fn wrapping_avoids_the_configured_comment_character() {
+    let repo = TestRepo::new();
+    run_git(repo.path(), &["config", "core.commentChar", ";"]);
+    let output = run_composer(
+        repo.path(),
+        &[
+            "--wrap-width=20",
+            "--text=values are kept ;separated here",
+            "--stdout",
+        ],
+    );
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "values are\nkept ;separated here\n"
+    );
+}

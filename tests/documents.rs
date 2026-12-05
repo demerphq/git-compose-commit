@@ -235,10 +235,10 @@ fn ambiguous_and_missing_selectors_fail_with_candidates() {
     assert!(error.contains("candidates:"), "{error}");
     let error = dir.fails(&["edit", "todo.md", "--at", "item:Review", "--replace"]);
     assert!(error.contains("needs content"), "{error}");
-    let error = dir.fails(&["edit", "notes.txt", "--at", "item:x", "--show"]);
+    let error = dir.fails(&["edit", "notes.rst", "--at", "item:x", "--show"]);
     assert!(error.contains("could not read"), "{error}");
-    dir.write("notes.txt", "x\n");
-    let error = dir.fails(&["edit", "notes.txt", "--at", "item:x", "--show"]);
+    dir.write("notes.rst", "x\n");
+    let error = dir.fails(&["edit", "notes.rst", "--at", "item:x", "--show"]);
     assert!(error.contains("--format markdown"), "{error}");
 }
 
@@ -391,4 +391,42 @@ fn subcommand_help_and_commit_tool_rejections() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr)
         .contains("--code is only available in cli-compose-text"));
+}
+
+#[test]
+fn done_and_todo_flip_or_add_boxes() {
+    let dir = Scratch::new();
+    dir.write("todo.md", TODO);
+    dir.ok(&["edit", "todo.md", "--at", "item:Review", "--done"]);
+    dir.ok(&["edit", "todo.md", "--at", "item:Build", "--todo"]);
+    dir.ok(&["edit", "todo.md", "--at", "item:nested", "--done"]);
+    assert_eq!(
+        dir.read("todo.md"),
+        TODO.replace("- [ ] Review", "- [x] Review")
+            .replace("- [x] Build", "- [ ] Build")
+            .replace("  - nested detail", "  - [x] nested detail")
+    );
+    let error = dir.fails(&["edit", "todo.md", "--at", "para:Closing", "--done"]);
+    assert!(error.contains("markdown list items"), "{error}");
+}
+
+#[test]
+fn plain_text_files_use_plain_output() {
+    let dir = Scratch::new();
+    dir.write("notes.txt", "Notes\n\n* one\n* two\n");
+    dir.ok(&[
+        "edit",
+        "notes.txt",
+        "--at",
+        "item:two",
+        "--after",
+        "--text",
+        "three",
+    ]);
+    assert_eq!(dir.read("notes.txt"), "Notes\n\n* one\n* two\n* three\n");
+    dir.write("MESSAGE", "Subject\n\nshort\nlines\n");
+    assert_eq!(
+        dir.ok(&["reflow", "MESSAGE", "--format", "plain", "--all", "--stdout"]),
+        "Subject\n\nshort lines\n"
+    );
 }

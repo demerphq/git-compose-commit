@@ -740,15 +740,19 @@ yourself.
 Wrapping keeps code spans, links and POD formatting codes such as
 `C<< $x->{y} >>` on one line. It never starts a line with text the format would
 read as markup: `-`, `1.`, `#` or `>` in markdown, or `=` in POD. Commit
-messages get only the `#` rule, since Git may strip such a line as a comment.
+messages get only the comment rule: no line starts with `#`, or with the
+prefix set by Git's `core.commentString` or `core.commentChar`, since Git may
+strip such a line from the message.
 
 ## Editing markdown and POD files
 
 `cli-compose-text edit`, `check` and `reflow` work on existing markdown and POD
 files. They change only the lines they select and copy every other byte
 through, so a one-item change makes a one-item diff. The format comes from the
-file extension: `.md` is markdown, `.pod` is POD, and `.pm`, `.pl` and `.t`
-hold POD embedded in Perl. `--format` overrides it.
+file extension: `.md` is markdown, `.pod` is POD, `.pm`, `.pl` and `.t` hold
+POD embedded in Perl, and `.txt` is plain text. `--format markdown|pod|plain`
+overrides it. Plain text, such as a commit message file, is read like markdown
+and new text in it is written in the composer's plain style.
 
 A selector names a block by a path of `KIND:TEXT` steps, each searched inside
 the block the previous step found. `KIND` is `heading`, `head1` to `head6`,
@@ -765,7 +769,14 @@ cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \
 The replacement keeps the item's marker, indent and nested items and is
 wrapped to the file's margin. Other actions are `--show`, `--before`,
 `--after`, `--append` (nested items, list items, or text at the end of a
-section), `--delete` and `--reflow`. `--subtree` makes `--replace` replace an
+section), `--delete` and `--reflow`. `--done` and `--todo` tick or clear a
+markdown item's checkbox without retyping its text:
+
+```sh
+cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done
+```
+
+ `--subtree` makes `--replace` replace an
 item's nested items, or a heading's whole section. New items take the marker,
 numbering and indent of the list they join. `--diff` prints a unified diff and
 `--stdout` prints the changed file; otherwise the file is replaced in place,

@@ -4179,11 +4179,36 @@ fn create_message_file(message: &str) -> io::Result<PathBuf> {
     ))
 }
 
+/// Git strips message lines starting with core.commentString or
+/// core.commentChar when it cleans up a message. "auto" picks a character no
+/// line starts with, so # remains the only one worth avoiding then.
+fn git_comment_prefix() -> Option<String> {
+    for key in ["core.commentString", "core.commentChar"] {
+        let output = Command::new("git")
+            .args(["config", "--get", key])
+            .output()
+            .ok()?;
+        if output.status.success() {
+            let value = String::from_utf8_lossy(&output.stdout)
+                .trim_end_matches('\n')
+                .to_owned();
+            if !value.is_empty() && value != "auto" {
+                return Some(value);
+            }
+            return None;
+        }
+    }
+    None
+}
+
 fn run_inner() -> Result<ExitCode, String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if let Some(result) = agent_usage::handle(&args) {
         result?;
         return Ok(ExitCode::SUCCESS);
+    }
+    if let Some(prefix) = git_comment_prefix() {
+        wrap::set_comment_prefix(prefix);
     }
     let (output_target, args) = extract_output_option(args)?;
     let (message, git_args) = compose(args)?;

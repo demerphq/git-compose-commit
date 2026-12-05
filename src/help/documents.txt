@@ -7,8 +7,9 @@ Usage: cli-compose-text edit FILE --at SELECTOR ACTION [OPTIONS] [CONTENT]
 
 These commands change only the lines they are asked to change; every other
 byte of the file is copied through unchanged. The format comes from the file
-extension: .md for markdown, .pod for POD, and .pm, .pl and .t for POD
-embedded in Perl. --format markdown|pod overrides it.
+extension: .md for markdown, .pod for POD, .pm, .pl and .t for POD embedded
+in Perl, and .txt for plain text. --format markdown|pod|plain overrides it.
+Plain text is read like markdown, and new text in it is written plain.
 
 SELECTORS
 
@@ -38,13 +39,16 @@ EDIT
               the end of a heading's own text, before any subsections
   --delete    Remove the block, with everything nested in it
   --reflow    Rewrap the prose inside the block
+  --done      Tick a markdown item's checkbox, adding one if needed
+  --todo      Clear a markdown item's checkbox, adding one if needed
 
   Content uses the usual message options, such as --text, --list-item,
   --checklist-item, --heading and --code. New items take the marker, number
   style and indent of the list they join and are wrapped to fit. --subject
   and footers are not accepted.
 
-  Example:
+  Examples:
+    cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done
     cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \
       --replace --checklist-item 'done:Recheck the published assets.'
 
@@ -74,7 +78,7 @@ OPTIONS
   --wrap-width N  The margin; 0 turns wrapping off. Without it, the file's
                   .editorconfig max_line_length is used, then wrap_width
                   from ~/.compose-commit.toml, then 72.
-  --format F      Treat the file as markdown or pod
+  --format F      Treat the file as markdown, pod or plain
   --stdout        Print the changed file instead of writing it
   --diff          Print a unified diff instead of writing the file
 

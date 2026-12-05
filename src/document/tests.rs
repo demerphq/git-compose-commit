@@ -307,3 +307,12 @@ fn whole_lines_extends_and_trims() {
     assert_eq!(whole_lines(src, 0..8), 0..6);
     assert_eq!(whole_lines(src, 9..10), 8..10);
 }
+
+#[test]
+fn front_matter_is_left_alone() {
+    let src = "---\nname: x\ndescription: a b c d e f g h i j k l m n o p\n---\n\nshort\ntext\n";
+    let doc = md(src);
+    assert!(doc.resolve("heading:name").is_err());
+    let after = apply(src, &reflow_all(&doc, 20));
+    assert_eq!(after, src.replace("short\ntext", "short text"));
+}

@@ -32,7 +32,8 @@ MESSAGE OPTIONS
   Repeat --text, --detail, and --line to add more sections. Adjacent --field
   options form one block. A field splits at its first colon; both sides must
   be nonempty. Words longer than the margin remain intact. Wrapping never
-  starts a line with #, which Git may strip from a message as a comment.
+  starts a line with #, or with Git's core.commentString or core.commentChar,
+  which Git may strip from a message as a comment.
 
 OUTPUT AND CONTROL
 

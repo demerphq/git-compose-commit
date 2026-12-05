@@ -8,6 +8,8 @@ pub(crate) fn options() -> Options {
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH
+        // Front matter, as in SKILL.md files, stays opaque.
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
 }
 
 /// Block quotes, code, tables, HTML and footnote definitions are opaque:

@@ -5,7 +5,20 @@
 //! with `#`, markdown turns `- x` into a list item and POD turns `=x` into a
 //! command. The wrapper avoids those breaks, and for markdown and POD keeps
 //! code spans, links and formatting codes on one line.
+use std::sync::OnceLock;
 use unicode_width::UnicodeWidthStr;
+
+/// The prefix Git strips from commit message lines. git-compose-commit
+/// sets it from core.commentString or core.commentChar; it defaults to #.
+static COMMENT_PREFIX: OnceLock<String> = OnceLock::new();
+
+pub(crate) fn set_comment_prefix(prefix: String) {
+    let _ = COMMENT_PREFIX.set(prefix);
+}
+
+fn comment_prefix() -> &'static str {
+    COMMENT_PREFIX.get().map_or("#", String::as_str)
+}
 
 /// Which line starts the wrapped text must avoid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +85,7 @@ fn line_width(words: &[String]) -> usize {
 /// Does a line starting with `word` acquire a meaning the text did not have?
 pub(crate) fn is_hazard(word: &str, hazards: Hazards) -> bool {
     match hazards {
-        Hazards::Commit => word.starts_with('#'),
+        Hazards::Commit => word.starts_with('#') || word.starts_with(comment_prefix()),
         Hazards::Pod => word.starts_with('='),
         Hazards::Markdown => {
             word.starts_with(['#', '>', '|', '<'])
