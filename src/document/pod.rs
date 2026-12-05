@@ -2,8 +2,9 @@
 //!
 //! POD is a sequence of paragraphs separated by blank lines. A paragraph
 //! starting with `=` is a command, one starting with whitespace is verbatim,
-//! and the rest are ordinary text. In Perl source, POD runs from a command
-//! at the start of a line to the next `=cut`.
+//! and the rest are ordinary text. As in Pod::Simple and perl itself, POD
+//! runs from a command at the start of a line to the next line starting with
+//! `=cut`, in .pod files as well as Perl source.
 use super::{normalize, Block, ItemInfo, Kind, Marker};
 
 /// A paragraph: its byte range over whole lines and its first line.
@@ -12,9 +13,9 @@ struct Paragraph {
     end: usize,
 }
 
-fn paragraphs(src: &str, embedded: bool) -> Vec<Paragraph> {
+fn paragraphs(src: &str) -> Vec<Paragraph> {
     let mut found = Vec::new();
-    let mut in_pod = !embedded;
+    let mut in_pod = false;
     let mut current: Option<Paragraph> = None;
     let mut offset = 0;
     for line in src.split_inclusive('\n') {
@@ -22,7 +23,7 @@ fn paragraphs(src: &str, embedded: bool) -> Vec<Paragraph> {
         offset += line.len();
         let blank = line.trim().is_empty();
         if !in_pod {
-            if line.starts_with('=') && line[1..].starts_with(|ch: char| ch.is_ascii_alphabetic()) {
+            if starts_command(line) {
                 in_pod = true;
             } else {
                 continue;
@@ -34,16 +35,20 @@ fn paragraphs(src: &str, embedded: bool) -> Vec<Paragraph> {
             }
             continue;
         }
+        // A =cut line ends POD even inside a paragraph, so it is a
+        // paragraph of its own and what follows it is not POD.
+        let cut = line.starts_with("=cut");
+        if cut {
+            found.extend(current.take());
+        }
         match current.as_mut() {
             Some(paragraph) => paragraph.end = offset,
             None => {
                 current = Some(Paragraph { start, end: offset });
             }
         }
-        // =cut ends the POD region; in a .pod file the rest is still read.
-        if embedded && current.as_ref().is_some_and(|p| p.start == start) && is_command(line, "cut")
-        {
-            found.push(current.take().expect("just set"));
+        if cut {
+            found.extend(current.take());
             in_pod = false;
         }
     }
@@ -51,6 +56,109 @@ fn paragraphs(src: &str, embedded: bool) -> Vec<Paragraph> {
         found.push(paragraph);
     }
     found
+}
+
+/// What a POD formatter sees in `src`, read independently of the block
+/// model so reflow can check its own result. Following Pod::Simple, a
+/// command starts only after a blank line, and a line starting with `=cut`
+/// leaves POD anywhere, in any file. Outside POD every line counts exactly;
+/// inside, ordinary paragraphs and commands compare with whitespace
+/// collapsed, and verbatim paragraphs exactly.
+/// Does `line` start a command paragraph or a POD region? Pod::Simple
+/// wants a letter, then letters or digits, then whitespace or the line end.
+fn starts_command(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix('=') else {
+        return false;
+    };
+    if !rest.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
+        return false;
+    }
+    let name_end = rest
+        .find(|ch: char| !ch.is_ascii_alphanumeric())
+        .unwrap_or(rest.len());
+    rest[name_end..].is_empty() || rest[name_end..].starts_with(char::is_whitespace)
+}
+
+/// What a POD formatter sees in `src`, read independently of the block
+/// model so reflow can check its own result. It follows Pod::Simple: POD
+/// starts at a command, a command starts only after a blank line, and a line
+/// starting with `=cut` leaves POD anywhere. `=end` closes a `=begin` only
+/// when it is innermost, as Pod::Simple's stack does, so in broken POD a
+/// region can run on. Code, commands, verbatim text and data must match
+/// exactly; ordinary text compares with whitespace collapsed.
+pub(crate) fn semantics(src: &str) -> Vec<String> {
+    enum Open {
+        Over,
+        Begin(String),
+    }
+    let mut tokens = Vec::new();
+    let mut stack: Vec<Open> = Vec::new();
+    let mut paragraph: Vec<&str> = Vec::new();
+    let mut in_pod = false;
+    let flush = |paragraph: &mut Vec<&str>, stack: &mut Vec<Open>| -> Option<String> {
+        let first = *paragraph.first()?;
+        let text = paragraph.concat();
+        let token = if first.starts_with('=') {
+            match command_name(first).unwrap_or("") {
+                "over" => stack.push(Open::Over),
+                "back" => {
+                    if matches!(stack.last(), Some(Open::Over)) {
+                        stack.pop();
+                    }
+                }
+                "begin" => stack.push(Open::Begin(region(&text))),
+                "end" => {
+                    if matches!(stack.last(), Some(Open::Begin(name)) if *name == region(&text)) {
+                        stack.pop();
+                    }
+                }
+                _ => {}
+            }
+            format!("command {text}")
+        } else if first.starts_with([' ', '\t']) {
+            format!("verbatim {text}")
+        } else if stack
+            .iter()
+            .any(|open| matches!(open, Open::Begin(name) if !name.starts_with(':')))
+        {
+            format!("data {text}")
+        } else {
+            format!("text {}", normalize(&text))
+        };
+        paragraph.clear();
+        Some(token)
+    };
+    for line in src.split_inclusive('\n') {
+        if !in_pod {
+            if !starts_command(line) {
+                tokens.push(format!("code {line}"));
+                continue;
+            }
+            in_pod = true;
+        }
+        if line.trim().is_empty() {
+            tokens.extend(flush(&mut paragraph, &mut stack));
+            continue;
+        }
+        if line.starts_with("=cut") {
+            tokens.extend(flush(&mut paragraph, &mut stack));
+            tokens.push(format!("cut {line}"));
+            in_pod = false;
+            continue;
+        }
+        paragraph.push(line);
+    }
+    tokens.extend(flush(&mut paragraph, &mut stack));
+    tokens
+}
+
+/// The format name of a =begin or =end command.
+fn region(text: &str) -> String {
+    command_text(text)
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_owned()
 }
 
 fn is_command(line: &str, name: &str) -> bool {
@@ -93,7 +201,7 @@ fn item_marker(label: &str) -> (Marker, &str) {
     (Marker::Definition, label)
 }
 
-pub(crate) fn parse(src: &str, embedded: bool) -> (Vec<Block>, Vec<usize>) {
+pub(crate) fn parse(src: &str) -> (Vec<Block>, Vec<usize>) {
     let mut blocks: Vec<Block> = Vec::new();
     let mut flat = Vec::new();
     // Open lists and items, innermost last.
@@ -116,7 +224,7 @@ pub(crate) fn parse(src: &str, embedded: bool) -> (Vec<Block>, Vec<usize>) {
             blocks[index].range.end = blocks[index].range.end.max(end);
         }
     };
-    for paragraph in paragraphs(src, embedded) {
+    for paragraph in paragraphs(src) {
         let range = paragraph.start..paragraph.end;
         let text = &src[range.clone()];
         if let Some((name, start)) = &in_begin {

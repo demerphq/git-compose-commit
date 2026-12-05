@@ -3,11 +3,11 @@ use super::*;
 use crate::Charset;
 
 fn md(src: &str) -> Doc {
-    Doc::parse(DocFormat::Markdown, src.to_owned(), false)
+    Doc::parse(DocFormat::Markdown, src.to_owned())
 }
 
-fn pod(src: &str, embedded: bool) -> Doc {
-    Doc::parse(DocFormat::Pod, src.to_owned(), embedded)
+fn pod(src: &str) -> Doc {
+    Doc::parse(DocFormat::Pod, src.to_owned())
 }
 
 fn shown(doc: &Doc, selector: &str) -> String {
@@ -248,7 +248,7 @@ Text.
 
 #[test]
 fn pod_items_and_sections() {
-    let doc = pod(POD, false);
+    let doc = pod(POD);
     assert_eq!(
         shown(&doc, "head2:Changes/item:Regex"),
         "=item *\n\nRegex compilation is faster.\n"
@@ -268,7 +268,7 @@ fn pod_items_and_sections() {
 fn pod_verbatim_uses_podcheck_indent() {
     let long = "x".repeat(70);
     let src = format!("=over 4\n\n=item *\n\nText.\n\n    {long}\n\n=back\n\n    {long}\n");
-    let doc = pod(&src, false);
+    let doc = pod(&src);
     let problems = check_doc(&doc, None);
     // 74 columns fit at the top level (74 + 4 <= 78) but not inside =over 4.
     assert_eq!(problems.len(), 1, "{problems:?}");
@@ -281,7 +281,7 @@ fn pod_verbatim_uses_podcheck_indent() {
 #[test]
 fn embedded_pod_skips_code() {
     let src = "package X;\nmy $x = 1;  # a very long line of code that is well past any margin you would set\n\n=head1 NAME\n\nX - a module\n\n=cut\n\nsub y { 'and more code that runs past the margin as well, on purpose here' }\n";
-    let doc = pod(src, true);
+    let doc = pod(src);
     assert!(check_doc(&doc, Some(40)).is_empty());
     assert_eq!(shown(&doc, "head1:NAME"), "=head1 NAME\n\nX - a module\n");
 }
@@ -327,4 +327,45 @@ fn selector_text_falls_back_to_containing() {
     // Starting matches win, so a fallback never makes a selector ambiguous.
     assert_eq!(shown(&doc, "heading:1."), "# 1. Intro\n");
     assert!(doc.resolve("heading:Block").is_err());
+}
+
+#[test]
+fn pod_starts_at_a_command_in_any_file() {
+    let src = "stray line\n=head1 NAME\n\nshort\ntext\n\n=cut\n\nnot pod\nat all\n";
+    let doc = pod(src);
+    assert_eq!(
+        apply(src, &reflow_all(&doc, 40)),
+        src.replace("short\ntext", "short text")
+    );
+}
+
+#[test]
+fn pod_reflow_matches_pod_simple_rules() {
+    // =E<gt> is ordinary text, so the paragraph may be rewrapped.
+    let src = "=pod\n\nSpecifying C<LIST_CACHE\n=E<gt> MERGE> works.\n";
+    let doc = pod(src);
+    let after = apply(src, &reflow_all(&doc, 72));
+    assert_eq!(
+        after,
+        "=pod\n\nSpecifying C<LIST_CACHE =E<gt> MERGE> works.\n"
+    );
+    // A =cut line ends POD even inside a paragraph.
+    let src = "=pod\n\nsome\ntext\n=cut\nmore\ncode\n";
+    let after = apply(src, &reflow_all(&pod(src), 72));
+    assert_eq!(after, src.replace("some\ntext", "some text"));
+}
+
+#[test]
+fn pod_guard_keeps_unclosed_data_regions() {
+    // The =over inside =begin hides the =end from Pod::Simple, so the
+    // region never closes and the later paragraph is data, kept exactly.
+    let src = "=begin _private\n\n=over\n\n=end _private\n\n=head1 X\n\nkeep  these\nspaces\n";
+    let doc = pod(src);
+    assert!(!reflow_candidates(
+        &doc,
+        &doc.prose_blocks(),
+        &render_ctx(&doc, Some(40), Charset::Ascii, None)
+    )
+    .is_empty());
+    assert!(reflow_all(&doc, 40).is_empty());
 }

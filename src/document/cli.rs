@@ -49,7 +49,6 @@ struct Loaded {
     added_newline: bool,
     format: DocFormat,
     plain: bool,
-    embedded_pod: bool,
 }
 
 impl Loaded {
@@ -103,12 +102,11 @@ impl Loaded {
             added_newline,
             format,
             plain,
-            embedded_pod: perl_source,
         })
     }
 
     fn doc(&self) -> Doc {
-        let mut doc = Doc::parse(self.format, self.src.clone(), self.embedded_pod);
+        let mut doc = Doc::parse(self.format, self.src.clone());
         doc.plain = self.plain;
         doc
     }
@@ -957,17 +955,22 @@ pub(super) fn reflow_splices(
     ctx: &RenderCtx,
 ) -> Result<Vec<Splice>, String> {
     let splices = reflow_candidates(doc, targets, ctx);
-    if doc.format != DocFormat::Markdown || splices.is_empty() {
+    if splices.is_empty() {
         return Ok(splices);
     }
-    let before = markdown::normalized_html(&doc.src);
-    if markdown::normalized_html(&apply(&doc.src, &splices)) == before {
+    // Rewrapping must not change what a formatter makes of the file.
+    let meaning = |src: &str| match doc.format {
+        DocFormat::Markdown => vec![markdown::normalized_html(src)],
+        DocFormat::Pod => super::pod::semantics(src),
+    };
+    let before = meaning(&doc.src);
+    if meaning(&apply(&doc.src, &splices)) == before {
         return Ok(splices);
     }
     // Something would render differently: find which rewraps are at fault.
     let mut kept = Vec::new();
     for splice in splices {
-        if markdown::normalized_html(&apply(&doc.src, std::slice::from_ref(&splice))) == before {
+        if meaning(&apply(&doc.src, std::slice::from_ref(&splice))) == before {
             kept.push(splice);
         } else {
             eprintln!(

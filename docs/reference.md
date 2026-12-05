@@ -792,8 +792,11 @@ enclosing `=over`.
 
 `reflow` rewraps paragraphs and list items. Give `--all`, `--lines 10-20` or
 `--at SELECTOR`; there is no default, so that unrelated paragraphs are not
-rewrapped by accident. For markdown it compares the rendered HTML before and
-after, and leaves out any change that would render differently.
+rewrapped by accident. It leaves out, and reports, any change that would alter
+what a formatter makes of the file. For markdown it compares the rendered HTML
+before and after. For POD it reads the file as Pod::Simple does, so text after
+`=cut` and data in a `=begin` region that broken POD leaves open stay as they
+are.
 
 The margin comes from `--wrap-width`, then the file's `.editorconfig`
 `max_line_length`, then `wrap_width` in `~/.compose-commit.toml`, then 72. Run

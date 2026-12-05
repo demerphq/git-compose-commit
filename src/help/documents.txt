@@ -72,8 +72,10 @@ REFLOW
                   ranges with commas, as in 10-20,40-42
   --at SELECTOR   Rewrap the prose inside one block
 
-  For markdown, a change that would make the file render differently is
-  left out and reported.
+  A change that would alter what a formatter makes of the file is left out
+  and reported: for markdown, the rendered HTML; for POD, the paragraphs as
+  Pod::Simple reads them, so text after =cut and data in a =begin region
+  stay as they are.
 
 OPTIONS
 

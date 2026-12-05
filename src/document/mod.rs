@@ -108,10 +108,10 @@ pub(crate) struct Doc {
 }
 
 impl Doc {
-    pub(crate) fn parse(format: DocFormat, src: String, embedded_pod: bool) -> Self {
+    pub(crate) fn parse(format: DocFormat, src: String) -> Self {
         let (blocks, flat) = match format {
             DocFormat::Markdown => markdown::parse(&src),
-            DocFormat::Pod => pod::parse(&src, embedded_pod),
+            DocFormat::Pod => pod::parse(&src),
         };
         let mut doc = Doc {
             format,
