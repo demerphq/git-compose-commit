@@ -15,5 +15,9 @@ Use --charset=unicode to opt into Unicode for tables and simple charts.
 Use --help=TOPIC for the shared reference and examples (which show the Git
 wrapper), or git-compose-commit --help for the complete guide.
 
+Only cli-compose-text accepts --format=plain|markdown|pod, --heading
+LEVEL:TEXT, --code TEXT, --code-file PATH, --code-lang LANG and
+--wrap-width 0 (no wrapping). See --help=formats.
+
 Agent skills: --agent-usage-list-skills and --agent-usage-show-skill=NAME
 Add --agent-usage-output-dir=DIR to synchronize NAME or ALL in DIR.

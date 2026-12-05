@@ -1067,3 +1067,171 @@ fn preserves_git_arguments_and_path_separator() {
     .unwrap();
     assert_eq!(git_args, args(&["--all", "--", "--compose-text"]));
 }
+
+fn text_message(values: &[&str]) -> String {
+    compose_for(args(values), Tool::Text).unwrap().0
+}
+
+fn text_error(values: &[&str]) -> String {
+    compose_for(args(values), Tool::Text).unwrap_err()
+}
+
+#[test]
+fn bullet_char_changes_bullets_and_checklists() {
+    assert_eq!(
+        message(&[
+            "--bullet-char=-",
+            "--bullets",
+            "--list-item=a",
+            "--checklist-item=done:b"
+        ]),
+        "- a\n\n- [x] b\n"
+    );
+    // Without it, plain output keeps its historical markers.
+    assert_eq!(
+        message(&["--bullets", "--list-item=a", "--checklist-item=done:b"]),
+        "* a\n\n[x] b\n"
+    );
+    assert!(compose(args(&["--bullet-char=x"])).is_err());
+}
+
+#[test]
+fn commit_wrapping_never_starts_a_line_with_a_hash() {
+    let wrapped = message(&[
+        "--wrap-width=20",
+        "--text=a fix that closes issue #1234 today",
+    ]);
+    assert_eq!(wrapped, "a fix that closes\nissue #1234 today\n");
+}
+
+#[test]
+fn text_only_options_are_rejected_by_the_commit_tool() {
+    for option in [
+        "--heading=1:x",
+        "--code=x",
+        "--code-file=x",
+        "--code-lang=x",
+        "--format=markdown",
+        "--compose-heading=1:x",
+    ] {
+        let name = option.split('=').next().unwrap();
+        assert_eq!(
+            compose(args(&[option])).unwrap_err(),
+            format!("{name} is only available in cli-compose-text")
+        );
+    }
+    assert_eq!(
+        compose(args(&["--wrap-width=0"])).unwrap_err(),
+        "--wrap-width must be an integer from 20 to 256"
+    );
+}
+
+#[test]
+fn headings_and_code_blocks() {
+    assert_eq!(
+        text_message(&[
+            "--heading=2:Layer 1",
+            "--code-lang=rust",
+            "--code=let x = \"```\";"
+        ]),
+        "## Layer 1\n\n````rust\nlet x = \"```\";\n````\n"
+    );
+    assert_eq!(
+        text_message(&["--format=pod", "--heading=3:Name", "--code=a\n\nb\n"]),
+        "=head3 Name\n\n    a\n\n    b\n"
+    );
+    assert!(text_error(&["--heading=7:x"]).contains("level from 1 to 6"));
+    assert!(text_error(&["--heading=x"]).contains("LEVEL:TEXT"));
+    assert_eq!(
+        text_error(&["--code-lang=sh", "--text=x"]),
+        "--code-lang must be followed by --code or --code-file"
+    );
+    assert_eq!(
+        text_error(&["--code-lang=sh"]),
+        "--code-lang must be followed by --code or --code-file"
+    );
+}
+
+#[test]
+fn no_wrap_joins_paragraphs() {
+    let long = "word ".repeat(40);
+    assert_eq!(
+        text_message(&["--wrap-width=0", &format!("--text={long}")]),
+        format!("{}\n", long.trim_end())
+    );
+}
+
+#[test]
+fn markdown_format_renders_markdown_structures() {
+    assert_eq!(
+        text_message(&[
+            "--format=markdown",
+            "--wrap-width=30",
+            "--numlist",
+            "--list-item=first",
+            "--bullets",
+            "--list-item=nested under the number",
+            "--list-end",
+            "--checklist-item=todo:task with enough words to wrap around",
+            "--th=A,B",
+            "--tr=x|y,z",
+            "--text=See [#1].",
+            "--note=Mind it.",
+            "--footer-1=The footnote.",
+        ]),
+        "1. first\n   - nested under the number\n\n\
+- [ ] task with enough words\n  to wrap around\n\n\
+| A    | B   |\n|------|-----|\n| x\\|y | z   |\n\n\
+See [^1].\n\n**Note:** Mind it.\n\n[^1]: The footnote.\n"
+    );
+}
+
+#[test]
+fn markdown_wrapping_keeps_spans_and_avoids_list_markers() {
+    let out = text_message(&[
+        "--format=markdown",
+        "--wrap-width=24",
+        "--text=Use `cargo test --all` and see [the guide](https://example.com/guide) - or not.",
+    ]);
+    assert_eq!(
+        out,
+        // The link is wider than the margin; the dash stays on its line
+        // rather than starting the next one as a list item.
+        "Use `cargo test --all`\nand see\n[the guide](https://example.com/guide) -\nor not.\n"
+    );
+}
+
+#[test]
+fn pod_format_renders_pod_structures() {
+    assert_eq!(
+        text_message(&[
+            "--format=pod",
+            "--bullets",
+            "--list-item=one",
+            "--numlist",
+            "--list-item=inner",
+            "--list-end",
+            "--warning=Careful.",
+            "--field=Key:value",
+            "--sparkline=float=left;data=1,2,3",
+        ]),
+        "=over 4\n\n=item *\n\none\n\n=over 4\n\n=item 1.\n\ninner\n\n=back\n\n=back\n\n\
+B<Warning:> Careful.\n\n    Key: value\n\n    .+@\n"
+    );
+}
+
+#[test]
+fn config_sets_bullet_char_and_text_format() {
+    let dir = std::env::temp_dir().join(format!("compose-config-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.toml");
+    fs::write(&path, "bullet_char = \"-\"\nformat = \"pod\"\n").unwrap();
+    let config = load_config_from(&path).unwrap();
+    assert_eq!(config.bullet_char, Some('-'));
+    assert_eq!(config.format, Some(Format::Pod));
+    fs::write(&path, "format = \"html\"\n").unwrap();
+    assert!(load_config_from(&path)
+        .unwrap_err()
+        .contains("plain, markdown or pod"));
+    fs::remove_dir_all(&dir).unwrap();
+}

@@ -1,0 +1,61 @@
+cli-compose-text - formats
+
+These options are only available in cli-compose-text; git-compose-commit
+rejects them.
+
+  --format NAME        Write plain (default), markdown or pod
+  --heading LEVEL:TEXT Add a heading, level 1 to 6: ## TEXT or =head2 TEXT
+  --code TEXT          Add code that is neither wrapped nor indented
+  --code-file PATH     Read the code from PATH, or from stdin with -
+  --code-lang LANG     Set the language of the next --code or --code-file
+  --wrap-width 0       Turn wrapping off, for text such as GitHub pull
+                       request descriptions that show line breaks as written
+
+  Plain and markdown fence code with backticks, using a fence longer than
+  any backtick run in the code; POD indents it as a verbatim block.
+
+  Markdown uses - bullets, GFM task lists and pipe tables, nests lists
+  under their parent's text, writes footers as [^N] footnotes, and fences
+  charts, bubbles and other drawings as text. POD uses =over and =item
+  lists, B<Note:> callouts, =headN headings, and verbatim blocks for tables
+  and drawings. Text is not escaped: write C<code> or `code` yourself.
+
+  Wrapping keeps code spans, links and POD formatting codes such as
+  C<< $x->{y} >> on one line, and never starts a line with text that the
+  format would read as markup, such as -, 1., # or > in markdown and = in
+  POD.
+
+EXAMPLES
+
+  1. A markdown section:
+     cli-compose-text --format=markdown --heading '2:Layer 1' \
+       --text 'Keep readers on the previous generation.' \
+       --bullets --list-item 'Validate' --list-item 'Publish' \
+       --code-lang sh --code 'make check'
+
+     Output:
+       ## Layer 1
+
+       Keep readers on the previous generation.
+
+       - Validate
+       - Publish
+
+       ```sh
+       make check
+       ```
+
+  2. A POD list:
+     cli-compose-text --format=pod --heading '2:Changes' \
+       --bullets --list-item 'C<split> is faster.'
+
+     Output:
+       =head2 Changes
+
+       =over 4
+
+       =item *
+
+       C<split> is faster.
+
+       =back

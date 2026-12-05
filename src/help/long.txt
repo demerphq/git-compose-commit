@@ -31,7 +31,8 @@ MESSAGE OPTIONS
 
   Repeat --text, --detail, and --line to add more sections. Adjacent --field
   options form one block. A field splits at its first colon; both sides must
-  be nonempty. Words longer than the margin remain intact.
+  be nonempty. Words longer than the margin remain intact. Wrapping never
+  starts a line with #, which Git may strip from a message as a comment.
 
 OUTPUT AND CONTROL
 
@@ -61,12 +62,15 @@ LISTS
   --list KIND          Start a numbered or bullets list
   --list-end           Return to the parent list
   --checklist-item X   Add done:TEXT or todo:TEXT as a checklist item
+  --bullet-char C      Mark bullets with -, * or + (default *)
 
   Starting a list inside a list nests it. --list-end returns to the parent;
   the next message section closes open lists.
   Repeated --checklist-item options form a checklist, for example:
     --checklist-item 'done:Schema' --checklist-item 'todo:Backfill'
-  yields [x] Schema and [ ] Backfill on separate lines.
+  yields [x] Schema and [ ] Backfill on separate lines. With --bullet-char,
+  checklist items also get the bullet, as in - [x] Schema, which markdown
+  renders as a task list.
 
 FOOTERS
 
@@ -171,9 +175,10 @@ ALIASES, DEFAULTS, AND HELP
   --compose-stdout. Use prefixed forms in scripts to avoid collisions with
   future Git options.
 
-  ~/.compose-commit.toml may set wrap_width, rand_seed, bubble_speaker,
-  bubble_style, bubble_speaker_side, bubble_side, and bubble_float. CLI values
-  override them. For example:
+  ~/.compose-commit.toml may set wrap_width, rand_seed, bullet_char,
+  bubble_speaker, bubble_style, bubble_speaker_side, bubble_side, and
+  bubble_float; cli-compose-text also reads format. CLI values override
+  them. For example:
     wrap_width = 68
     bubble_speaker = "cat"
 

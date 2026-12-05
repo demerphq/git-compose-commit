@@ -10,6 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 mod agent_usage;
+mod wrap;
 // Keep the vendored producer and license in sync with the CLIAS Rust crate.
 mod clias;
 
@@ -60,6 +61,12 @@ const COMPOSE_VALUE_OPTIONS: &[&str] = &[
     "--compose-tr",
     "--compose-list",
     "--compose-list-item",
+    "--compose-bullet-char",
+    "--compose-heading",
+    "--compose-code",
+    "--compose-code-file",
+    "--compose-code-lang",
+    "--compose-format",
     "--subject",
     "--text",
     "--detail",
@@ -93,7 +100,82 @@ const COMPOSE_VALUE_OPTIONS: &[&str] = &[
     "--tr",
     "--list",
     "--list-item",
+    "--bullet-char",
+    "--heading",
+    "--code",
+    "--code-file",
+    "--code-lang",
+    "--format",
 ];
+
+/// Options only cli-compose-text accepts. git-compose-commit recognizes them
+/// so that they never reach git commit, and rejects them with a clear error.
+const TEXT_ONLY_OPTIONS: &[&str] = &[
+    "--compose-heading",
+    "--compose-code",
+    "--compose-code-file",
+    "--compose-code-lang",
+    "--compose-format",
+];
+
+/// Which executable is parsing the arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tool {
+    Commit,
+    Text,
+}
+
+/// The markup the composed text is written in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Format {
+    Plain,
+    Markdown,
+    Pod,
+}
+
+fn parse_format(value: &str) -> Option<Format> {
+    Some(match value {
+        "plain" => Format::Plain,
+        "markdown" | "md" => Format::Markdown,
+        "pod" => Format::Pod,
+        _ => return None,
+    })
+}
+
+fn parse_bullet_char(value: &str) -> Option<char> {
+    match value {
+        "-" => Some('-'),
+        "*" => Some('*'),
+        "+" => Some('+'),
+        _ => None,
+    }
+}
+
+/// Settings every renderer needs.
+#[derive(Clone, Copy, Debug)]
+struct RenderCtx {
+    width: usize,
+    nowrap: bool,
+    charset: Charset,
+    format: Format,
+    tool: Tool,
+    bullet: Option<char>,
+}
+
+impl RenderCtx {
+    fn hazards(&self) -> wrap::Hazards {
+        match (self.format, self.tool) {
+            (Format::Pod, _) => wrap::Hazards::Pod,
+            (_, Tool::Commit) => wrap::Hazards::Commit,
+            _ => wrap::Hazards::Markdown,
+        }
+    }
+
+    /// Wrap prose to `width` columns, honouring the no-wrap setting.
+    fn wrap(&self, text: &str, width: usize) -> String {
+        wrap::wrap(text, (!self.nowrap).then_some(width), self.hazards())
+    }
+}
 
 struct BubbleRng {
     state: u64,
@@ -151,6 +233,11 @@ enum Section {
     FlowDiagram(FlowDiagram),
     Bubble(Bubble),
     List(Vec<ListEntry>),
+    Heading(usize, String),
+    Code {
+        lang: Option<String>,
+        text: String,
+    },
 }
 
 #[derive(Debug)]
@@ -239,6 +326,8 @@ struct ComposeConfig {
     bubble_speaker_side: Option<SpeakerSide>,
     bubble_side: Option<BubbleSide>,
     bubble_float: Option<ChartAlignment>,
+    bullet_char: Option<char>,
+    format: Option<Format>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,7 +451,7 @@ enum ListKind {
     Check(bool),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ListEntry {
     kind: ListKind,
     depth: usize,
@@ -608,6 +697,19 @@ fn load_config_from(path: &std::path::Path) -> Result<ComposeConfig, String> {
                     _ => return Err(invalid("must be left, center, or right")),
                 });
             }
+            "bullet_char" => {
+                config.bullet_char = Some(
+                    parse_bullet_char(&parse_config_string(value, key, path)?)
+                        .ok_or_else(|| invalid("must be \"-\", \"*\" or \"+\""))?,
+                );
+            }
+            // Only cli-compose-text uses this; git-compose-commit ignores it.
+            "format" => {
+                config.format = Some(
+                    parse_format(&parse_config_string(value, key, path)?)
+                        .ok_or_else(|| invalid("must be plain, markdown or pod"))?,
+                );
+            }
             _ => return Err(invalid("is not a recognized setting")),
         }
     }
@@ -786,17 +888,64 @@ struct ParsedArgs {
     sections: Vec<Section>,
     footers: BTreeMap<usize, String>,
     wrap_width: usize,
+    nowrap: bool,
     charset: Charset,
+    format: Format,
+    bullet: Option<char>,
     git_args: Vec<OsString>,
 }
 
-fn parse_args(args: Vec<OsString>, config: &ComposeConfig) -> Result<ParsedArgs, String> {
+fn parse_heading(value: &str) -> Result<(usize, String), String> {
+    let invalid = || "--heading requires LEVEL:TEXT with a level from 1 to 6".to_owned();
+    let (level, text) = value.split_once(':').ok_or_else(invalid)?;
+    let level = level
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|level| (1..=6).contains(level))
+        .ok_or_else(invalid)?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("--heading text cannot be empty".into());
+    }
+    if text.contains(['\n', '\r']) {
+        return Err("--heading text must be a single line".into());
+    }
+    Ok((level, text.to_owned()))
+}
+
+fn read_code_file(path: &str) -> Result<String, String> {
+    let bytes = if path == "-" {
+        let mut bytes = Vec::new();
+        io::Read::read_to_end(&mut io::stdin(), &mut bytes)
+            .map_err(|error| format!("could not read standard input: {error}"))?;
+        bytes
+    } else {
+        fs::read(path).map_err(|error| format!("could not read {path}: {error}"))?
+    };
+    String::from_utf8(bytes).map_err(|_| format!("--code-file {path} must be valid UTF-8"))
+}
+
+fn parse_args(
+    args: Vec<OsString>,
+    config: &ComposeConfig,
+    tool: Tool,
+) -> Result<ParsedArgs, String> {
     let mut bubble_rng = BubbleRng::new(extract_rand_seed(&args)?.or(config.rand_seed));
     let mut subject = None;
     let mut sections = Vec::new();
     let mut footers = BTreeMap::new();
     let mut wrap_width = config.wrap_width.unwrap_or(WRAP_WIDTH);
     let mut saw_wrap_width = false;
+    let mut nowrap = false;
+    let mut format = match tool {
+        Tool::Text => config.format.unwrap_or(Format::Plain),
+        Tool::Commit => Format::Plain,
+    };
+    let mut saw_format = false;
+    let mut bullet = config.bullet_char;
+    let mut saw_bullet = false;
+    let mut pending_code_lang: Option<String> = None;
     let mut charset = Charset::Ascii;
     let mut saw_charset = false;
     let mut git_args = Vec::new();
@@ -926,6 +1075,19 @@ fn parse_args(args: Vec<OsString>, config: &ComposeConfig) -> Result<ParsedArgs,
             continue;
         }
         if let Some((name, inline)) = recognized {
+            let long_name = if name.starts_with("--compose-") {
+                name.to_owned()
+            } else {
+                format!("--compose-{}", &name[2..])
+            };
+            if tool == Tool::Commit && TEXT_ONLY_OPTIONS.contains(&long_name.as_str()) {
+                return Err(format!("{name} is only available in cli-compose-text"));
+            }
+            if pending_code_lang.is_some()
+                && !matches!(long_name.as_str(), "--compose-code" | "--compose-code-file")
+            {
+                return Err("--code-lang must be followed by --code or --code-file".into());
+            }
             let value = match inline {
                 Some(value) => value,
                 None => {
@@ -945,12 +1107,38 @@ fn parse_args(args: Vec<OsString>, config: &ComposeConfig) -> Result<ParsedArgs,
                     return Err("--wrap-width may only be specified once".into());
                 }
                 saw_wrap_width = true;
-                wrap_width = value
-                    .parse::<usize>()
-                    .map_err(|_| "--wrap-width must be an integer from 20 to 256".to_owned())?;
-                if !(20..=256).contains(&wrap_width) {
-                    return Err("--wrap-width must be an integer from 20 to 256".into());
+                let range_error = match tool {
+                    Tool::Commit => "--wrap-width must be an integer from 20 to 256",
+                    Tool::Text => "--wrap-width must be 0 or an integer from 20 to 256",
+                };
+                let width = value.parse::<usize>().map_err(|_| range_error.to_owned())?;
+                if width == 0 && tool == Tool::Text {
+                    nowrap = true;
+                } else if !(20..=256).contains(&width) {
+                    return Err(range_error.into());
+                } else {
+                    wrap_width = width;
                 }
+                i += 1;
+                continue;
+            }
+            if long_name == "--compose-format" {
+                active_flow_diagram = None;
+                if saw_format {
+                    return Err("--format may only be specified once".into());
+                }
+                saw_format = true;
+                format = parse_format(&value).ok_or("--format must be plain, markdown or pod")?;
+                i += 1;
+                continue;
+            }
+            if long_name == "--compose-bullet-char" {
+                active_flow_diagram = None;
+                if saw_bullet {
+                    return Err("--bullet-char may only be specified once".into());
+                }
+                saw_bullet = true;
+                bullet = Some(parse_bullet_char(&value).ok_or("--bullet-char must be -, * or +")?);
                 i += 1;
                 continue;
             }
@@ -998,6 +1186,10 @@ fn parse_args(args: Vec<OsString>, config: &ComposeConfig) -> Result<ParsedArgs,
                 "--bubble" => "--compose-bubble",
                 "--list" => "--compose-list",
                 "--list-item" => "--compose-list-item",
+                "--heading" => "--compose-heading",
+                "--code" => "--compose-code",
+                "--code-file" => "--compose-code-file",
+                "--code-lang" => "--compose-code-lang",
                 _ => name,
             };
             if !matches!(
@@ -1043,6 +1235,31 @@ fn parse_args(args: Vec<OsString>, config: &ComposeConfig) -> Result<ParsedArgs,
                     }
                 }
                 "--compose-note" => sections.push(Section::Note(value)),
+                "--compose-heading" => {
+                    let (level, text) = parse_heading(&value)?;
+                    sections.push(Section::Heading(level, text));
+                }
+                "--compose-code-lang" => {
+                    if value.contains(['`', '\n', '\r']) || value.trim() != value {
+                        return Err("--code-lang must be one word without backticks".into());
+                    }
+                    pending_code_lang = Some(value);
+                }
+                "--compose-code" | "--compose-code-file" => {
+                    let text = if canonical == "--compose-code" {
+                        value
+                    } else {
+                        read_code_file(&value)?
+                    };
+                    let text = text.trim_end_matches(['\n', '\r']).to_owned();
+                    if text.trim().is_empty() {
+                        return Err(format!("{name} requires some code"));
+                    }
+                    sections.push(Section::Code {
+                        lang: pending_code_lang.take(),
+                        text,
+                    });
+                }
                 "--compose-warning" => sections.push(Section::Warning(value)),
                 "--compose-sparkline" => {
                     sections.push(Section::Sparkline(parse_sparkline(&value)?))
@@ -1285,12 +1502,18 @@ fn parse_args(args: Vec<OsString>, config: &ComposeConfig) -> Result<ParsedArgs,
             i += 1;
         }
     }
+    if pending_code_lang.is_some() {
+        return Err("--code-lang must be followed by --code or --code-file".into());
+    }
     Ok(ParsedArgs {
         subject,
         sections,
         footers,
         wrap_width,
+        nowrap,
         charset,
+        format,
+        bullet,
         git_args,
     })
 }
@@ -3226,45 +3449,6 @@ fn format_vertical_chart(chart: &BarChart, charset: Charset) -> String {
     lines.join("\n")
 }
 
-fn format_list(items: &[ListEntry], wrap_width: usize) -> String {
-    let mut counters = Vec::<usize>::new();
-    let mut kinds = Vec::<Option<ListKind>>::new();
-    let mut lines = Vec::new();
-    for item in items {
-        while counters.len() <= item.depth {
-            counters.push(0);
-            kinds.push(None);
-        }
-        if kinds[item.depth] != Some(item.kind) {
-            counters[item.depth] = 0;
-            kinds[item.depth] = Some(item.kind);
-        }
-        let marker = match item.kind {
-            ListKind::Numbered => {
-                counters[item.depth] += 1;
-                format!("{}. ", counters[item.depth])
-            }
-            ListKind::Bullets => "* ".to_owned(),
-            ListKind::Check(true) => "[x] ".to_owned(),
-            ListKind::Check(false) => "[ ] ".to_owned(),
-        };
-        let indent = "  ".repeat(item.depth);
-        let first_prefix = format!("{indent}{marker}");
-        let continuation = " ".repeat(first_prefix.chars().count());
-        let wrapped = wrap_paragraph_at(
-            &item.text,
-            wrap_width.saturating_sub(first_prefix.chars().count()),
-        );
-        let mut wrapped_lines = wrapped.lines();
-        lines.push(format!(
-            "{first_prefix}{}",
-            wrapped_lines.next().unwrap_or("")
-        ));
-        lines.extend(wrapped_lines.map(|line| format!("{continuation}{line}")));
-    }
-    lines.join("\n")
-}
-
 fn find_footer_references(text: &str) -> BTreeSet<usize> {
     let bytes = text.as_bytes();
     let mut references = BTreeSet::new();
@@ -3302,7 +3486,210 @@ fn find_footer_references(text: &str) -> BTreeSet<usize> {
     references
 }
 
-fn format_fields(fields: &[(String, String)], wrap_width: usize) -> String {
+/// Placement of a list rendered into an existing document: every line gets
+/// `indent`, and top-level items use the given marker style.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ListLayout {
+    pub(crate) indent: String,
+    pub(crate) bullet: Option<char>,
+    pub(crate) start: Option<usize>,
+    pub(crate) delimiter: Option<char>,
+}
+
+fn default_bullet(ctx: &RenderCtx) -> char {
+    ctx.bullet.unwrap_or(match ctx.format {
+        Format::Markdown => '-',
+        Format::Plain | Format::Pod => '*',
+    })
+}
+
+fn format_list(items: &[ListEntry], ctx: &RenderCtx) -> String {
+    match ctx.format {
+        Format::Pod => format_pod_list(items, ctx),
+        Format::Plain | Format::Markdown => format_list_at(items, ctx, &ListLayout::default()),
+    }
+}
+
+fn format_list_at(items: &[ListEntry], ctx: &RenderCtx, layout: &ListLayout) -> String {
+    let markdown = ctx.format == Format::Markdown;
+    // GFM task lists need a bullet before the box; plain checklists keep
+    // their historical bare "[x]" unless a bullet character was chosen.
+    let bulleted_checks = markdown || ctx.bullet.is_some() || layout.bullet.is_some();
+    let mut counters = Vec::<usize>::new();
+    let mut kinds = Vec::<Option<ListKind>>::new();
+    // Markdown nests a list under its parent's content column, which
+    // depends on the width of the parent's marker.
+    let mut child_indent = Vec::<usize>::new();
+    let mut lines = Vec::new();
+    for item in items {
+        while counters.len() <= item.depth {
+            counters.push(0);
+            kinds.push(None);
+        }
+        if kinds[item.depth] != Some(item.kind) {
+            counters[item.depth] = 0;
+            kinds[item.depth] = Some(item.kind);
+        }
+        let top = item.depth == 0;
+        let bullet = if top {
+            layout.bullet.unwrap_or_else(|| default_bullet(ctx))
+        } else {
+            default_bullet(ctx)
+        };
+        let (list_marker, checkbox) = match item.kind {
+            ListKind::Numbered => {
+                if counters[item.depth] == 0 && top {
+                    counters[item.depth] = layout.start.unwrap_or(1) - 1;
+                }
+                counters[item.depth] += 1;
+                let delimiter = if top { layout.delimiter } else { None }.unwrap_or('.');
+                (format!("{}{delimiter} ", counters[item.depth]), "")
+            }
+            ListKind::Bullets => (format!("{bullet} "), ""),
+            ListKind::Check(done) => {
+                let checkbox = if done { "[x] " } else { "[ ] " };
+                if bulleted_checks {
+                    (format!("{bullet} "), checkbox)
+                } else {
+                    (String::new(), checkbox)
+                }
+            }
+        };
+        let indent_width = if markdown {
+            child_indent.truncate(item.depth);
+            let indent = child_indent.last().copied().unwrap_or(0);
+            child_indent.push(indent + list_marker.chars().count());
+            indent
+        } else {
+            2 * item.depth
+        };
+        let first_prefix = format!(
+            "{}{}{list_marker}{checkbox}",
+            layout.indent,
+            " ".repeat(indent_width)
+        );
+        if bulleted_checks && !checkbox.is_empty() {
+            // Wrapped task-list text lines up under the box, at the list
+            // item's content column, as markdown formatters write it.
+            let continuation =
+                display_width(&layout.indent) + indent_width + list_marker.chars().count();
+            lines.push(hang_wrap(ctx, &first_prefix, continuation, &item.text));
+            continue;
+        }
+        let continuation = " ".repeat(first_prefix.chars().count());
+        let wrapped = ctx.wrap(
+            &item.text,
+            ctx.width.saturating_sub(first_prefix.chars().count()),
+        );
+        let mut wrapped_lines = wrapped.lines();
+        lines.push(format!(
+            "{first_prefix}{}",
+            wrapped_lines.next().unwrap_or("")
+        ));
+        lines.extend(wrapped_lines.map(|line| format!("{continuation}{line}")));
+    }
+    lines.join("\n")
+}
+
+fn format_pod_list(items: &[ListEntry], ctx: &RenderCtx) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    // One entry per open =over: its depth and the kind of item it holds.
+    let mut open: Vec<(usize, ListKind)> = Vec::new();
+    let mut counters: Vec<usize> = Vec::new();
+    for item in items {
+        while let Some(&(depth, kind)) = open.last() {
+            let same_kind = std::mem::discriminant(&kind) == std::mem::discriminant(&item.kind);
+            if depth > item.depth || (depth == item.depth && !same_kind) {
+                open.pop();
+                parts.push("=back".into());
+            } else {
+                break;
+            }
+        }
+        if open.last().is_none_or(|&(depth, _)| depth < item.depth) {
+            open.push((item.depth, item.kind));
+            parts.push("=over 4".into());
+            counters.truncate(item.depth);
+            counters.resize(item.depth + 1, 0);
+        }
+        counters.resize(item.depth + 1, 0);
+        let text = match item.kind {
+            ListKind::Numbered => {
+                counters[item.depth] += 1;
+                parts.push(format!("=item {}.", counters[item.depth]));
+                item.text.clone()
+            }
+            ListKind::Bullets => {
+                parts.push("=item *".into());
+                item.text.clone()
+            }
+            ListKind::Check(done) => {
+                parts.push("=item *".into());
+                format!("[{}] {}", if done { "x" } else { " " }, item.text)
+            }
+        };
+        parts.push(ctx.wrap(&text, ctx.width));
+    }
+    for _ in open {
+        parts.push("=back".into());
+    }
+    parts.join("\n\n")
+}
+
+/// Rewrite [#N] footer references outside code spans.
+fn rewrite_footer_references(text: &str, render: impl Fn(usize) -> String) -> String {
+    let bytes = text.as_bytes();
+    let mut output = String::with_capacity(text.len());
+    let mut active_ticks = 0usize;
+    let mut copied = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            let run = i - start;
+            if active_ticks == 0 {
+                active_ticks = run;
+            } else if run == active_ticks {
+                active_ticks = 0;
+            }
+            continue;
+        }
+        if active_ticks == 0 && bytes[i] == b'[' && bytes.get(i + 1) == Some(&b'#') {
+            let mut end = i + 2;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end > i + 2 && bytes.get(end) == Some(&b']') {
+                if let Ok(number) = text[i + 2..end].parse::<usize>() {
+                    output.push_str(&text[copied..i]);
+                    output.push_str(&render(number));
+                    copied = end + 1;
+                }
+                i = end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    output.push_str(&text[copied..]);
+    output
+}
+
+fn format_fields(fields: &[(String, String)], ctx: &RenderCtx) -> String {
+    if ctx.format == Format::Markdown {
+        let bullet = default_bullet(ctx);
+        return fields
+            .iter()
+            .map(|(key, value)| {
+                let wrapped = ctx.wrap(&format!("**{key}:** {value}"), ctx.width - 2);
+                hang(&format!("{bullet} "), &wrapped)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
     let key_width = fields
         .iter()
         .map(|(key, _)| display_width(key))
@@ -3312,7 +3699,7 @@ fn format_fields(fields: &[(String, String)], wrap_width: usize) -> String {
     for (key, value) in fields {
         let prefix = format!("{}: ", pad_left_aligned(key, key_width));
         let continuation = " ".repeat(key_width + 2);
-        let wrapped = wrap_paragraph_at(value, wrap_width.saturating_sub(key_width + 2));
+        let wrapped = ctx.wrap(value, ctx.width.saturating_sub(key_width + 2));
         let mut wrapped_lines = wrapped.lines();
         lines.push(format!("{prefix}{}", wrapped_lines.next().unwrap_or("")));
         lines.extend(wrapped_lines.map(|line| format!("{continuation}{line}")));
@@ -3320,10 +3707,44 @@ fn format_fields(fields: &[(String, String)], wrap_width: usize) -> String {
     lines.join("\n")
 }
 
-fn format_callout(label: &str, text: &str, wrap_width: usize) -> String {
-    let prefix = format!("{label}: ");
+/// Wrap `text` after `prefix`, indenting continuation lines by
+/// `continuation` columns. The first line is filled to the same margin as
+/// the rest even when the prefix is wider than the continuation indent.
+fn hang_wrap(ctx: &RenderCtx, prefix: &str, continuation: usize, text: &str) -> String {
+    let prefix_width = display_width(prefix);
+    let extra = prefix_width.saturating_sub(continuation);
+    // A placeholder word stands in for the part of the prefix that is wider
+    // than the continuation indent, so one wrap width serves every line.
+    let placeholder = "x".repeat(extra);
+    let source = if extra > 0 {
+        format!("{placeholder} {text}")
+    } else {
+        text.to_owned()
+    };
+    let wrapped = ctx.wrap(&source, ctx.width.saturating_sub(continuation));
+    let mut lines = wrapped.lines();
+    let first = lines.next().unwrap_or("");
+    let first = if extra > 0 {
+        first
+            .strip_prefix(&placeholder)
+            .unwrap_or(first)
+            .trim_start()
+    } else {
+        first
+    };
+    let indent = " ".repeat(continuation);
+    let mut output = format!("{prefix}{first}").trim_end().to_owned();
+    for line in lines {
+        output.push('\n');
+        output.push_str(&indent);
+        output.push_str(line);
+    }
+    output
+}
+
+/// Put `prefix` before the first line and indent the rest to match.
+fn hang(prefix: &str, wrapped: &str) -> String {
     let continuation = " ".repeat(prefix.chars().count());
-    let wrapped = wrap_paragraph_at(text, wrap_width.saturating_sub(prefix.chars().count()));
     let mut lines = wrapped.lines();
     std::iter::once(format!("{prefix}{}", lines.next().unwrap_or("")))
         .chain(lines.map(|line| format!("{continuation}{line}")))
@@ -3331,13 +3752,97 @@ fn format_callout(label: &str, text: &str, wrap_width: usize) -> String {
         .join("\n")
 }
 
+fn format_callout(label: &str, text: &str, ctx: &RenderCtx) -> String {
+    match ctx.format {
+        Format::Markdown => ctx.wrap(&format!("**{label}:** {text}"), ctx.width),
+        Format::Pod => ctx.wrap(&format!("B<{label}:> {text}"), ctx.width),
+        Format::Plain => {
+            let prefix = format!("{label}: ");
+            hang(
+                &prefix,
+                &ctx.wrap(text, ctx.width.saturating_sub(prefix.chars().count())),
+            )
+        }
+    }
+}
+
+fn format_markdown_table(head: &[String], rows: &[Vec<String>]) -> String {
+    let escape = |cell: &String| cell.replace('|', "\\|");
+    let head: Vec<String> = head.iter().map(escape).collect();
+    let rows: Vec<Vec<String>> = rows
+        .iter()
+        .map(|row| row.iter().map(escape).collect())
+        .collect();
+    let mut widths: Vec<usize> = head.iter().map(|cell| display_width(cell).max(3)).collect();
+    for row in &rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(display_width(cell));
+        }
+    }
+    let render_row = |row: &[String]| {
+        format!(
+            "| {} |",
+            row.iter()
+                .zip(&widths)
+                .map(|(cell, width)| pad_left_aligned(cell, *width))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        )
+    };
+    let separator = format!(
+        "|{}|",
+        widths
+            .iter()
+            .map(|width| "-".repeat(width + 2))
+            .collect::<Vec<_>>()
+            .join("|")
+    );
+    let mut lines = vec![render_row(&head), separator];
+    lines.extend(rows.iter().map(|row| render_row(row)));
+    lines.join("\n")
+}
+
+/// Fence code for markdown with a fence longer than any backtick run inside.
+fn fence_code(lang: Option<&str>, text: &str) -> String {
+    let longest = text.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}{}\n{text}\n{fence}", lang.unwrap_or(""))
+}
+
+/// Indent every nonblank line by four spaces: a POD verbatim paragraph.
+fn pod_verbatim(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            if line.trim().is_empty() {
+                String::new()
+            } else {
+                format!("    {line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Wrap preformatted output so the target markup leaves it alone.
+fn preformatted(ctx: &RenderCtx, block: String) -> String {
+    match ctx.format {
+        Format::Plain => block,
+        Format::Markdown => fence_code(Some("text"), &block),
+        Format::Pod => pod_verbatim(&block),
+    }
+}
+
 fn format_message(
     subject: Option<String>,
     sections: Vec<Section>,
     footers: BTreeMap<usize, String>,
-    wrap_width: usize,
-    charset: Charset,
+    ctx: &RenderCtx,
 ) -> Result<String, String> {
+    let (wrap_width, charset) = (ctx.width, ctx.charset);
+    let markdown_refs = |text: &str| match ctx.format {
+        Format::Markdown => rewrite_footer_references(text, |n| format!("[^{n}]")),
+        _ => text.to_owned(),
+    };
     let mut parts = Vec::new();
     if let Some(subject) = subject {
         parts.push(subject);
@@ -3347,7 +3852,7 @@ fn format_message(
         let formatted = match section {
             Section::Text(text) => {
                 references.extend(find_footer_references(&text));
-                wrap_paragraph_at(&text, wrap_width)
+                ctx.wrap(&markdown_refs(&text), wrap_width)
             }
             Section::Detail(text) => text
                 .split('\n')
@@ -3356,22 +3861,58 @@ fn format_message(
                 .join("\n"),
             Section::Line(line) => {
                 references.extend(find_footer_references(&line));
-                line
+                markdown_refs(&line)
             }
-            Section::Fields(fields) => format_fields(&fields, wrap_width),
-            Section::Note(text) => format_callout("Note", &text, wrap_width),
-            Section::Warning(text) => format_callout("Warning", &text, wrap_width),
-            Section::Table { head, rows } => format_table(&head, &rows, charset),
-            Section::BarChart(chart) => format_bar_chart(&chart, wrap_width, charset),
-            Section::Sparkline(chart) => format_sparkline(&chart, wrap_width, charset)?,
-            Section::Progress(progress) => format_progress(&progress, wrap_width, charset)?,
-            Section::Banner(banner) => format_banner(&banner, wrap_width, charset)?,
-            Section::Badges(badges) => format_badges(&badges, wrap_width, charset)?,
-            Section::Stamp(stamp) => format_stamp(&stamp, wrap_width)?,
-            Section::FlowChart(chart) => format_flow_chart(&chart, wrap_width, charset),
-            Section::FlowDiagram(diagram) => format_flow_diagram(&diagram, wrap_width, charset)?,
-            Section::Bubble(bubble) => format_bubble(&bubble, wrap_width),
-            Section::List(items) => format_list(&items, wrap_width),
+            Section::Fields(fields) => match ctx.format {
+                Format::Pod => pod_verbatim(&format_fields(
+                    &fields,
+                    &RenderCtx {
+                        format: Format::Plain,
+                        width: wrap_width.saturating_sub(4),
+                        ..*ctx
+                    },
+                )),
+                _ => format_fields(&fields, ctx),
+            },
+            Section::Note(text) => format_callout("Note", &text, ctx),
+            Section::Warning(text) => format_callout("Warning", &text, ctx),
+            Section::Table { head, rows } => match ctx.format {
+                Format::Markdown => format_markdown_table(&head, &rows),
+                Format::Pod => pod_verbatim(&format_table(&head, &rows, charset)),
+                Format::Plain => format_table(&head, &rows, charset),
+            },
+            Section::BarChart(chart) => {
+                preformatted(ctx, format_bar_chart(&chart, wrap_width, charset))
+            }
+            Section::Sparkline(chart) => {
+                preformatted(ctx, format_sparkline(&chart, wrap_width, charset)?)
+            }
+            Section::Progress(progress) => {
+                preformatted(ctx, format_progress(&progress, wrap_width, charset)?)
+            }
+            Section::Banner(banner) => {
+                preformatted(ctx, format_banner(&banner, wrap_width, charset)?)
+            }
+            Section::Badges(badges) => {
+                preformatted(ctx, format_badges(&badges, wrap_width, charset)?)
+            }
+            Section::Stamp(stamp) => preformatted(ctx, format_stamp(&stamp, wrap_width)?),
+            Section::FlowChart(chart) => {
+                preformatted(ctx, format_flow_chart(&chart, wrap_width, charset))
+            }
+            Section::FlowDiagram(diagram) => {
+                preformatted(ctx, format_flow_diagram(&diagram, wrap_width, charset)?)
+            }
+            Section::Bubble(bubble) => preformatted(ctx, format_bubble(&bubble, wrap_width)),
+            Section::List(items) => format_list(&items, ctx),
+            Section::Heading(level, text) => match ctx.format {
+                Format::Pod => format!("=head{level} {text}"),
+                Format::Plain | Format::Markdown => format!("{} {text}", "#".repeat(level)),
+            },
+            Section::Code { lang, text } => match ctx.format {
+                Format::Pod => pod_verbatim(&text),
+                Format::Plain | Format::Markdown => fence_code(lang.as_deref(), &text),
+            },
         };
         parts.push(formatted);
     }
@@ -3388,28 +3929,42 @@ fn format_message(
             "--compose-footer-{number} has no matching [#{number}] reference"
         ));
     }
-    if !footers.is_empty() {
-        let number_width = footers
-            .keys()
-            .map(|number| number.to_string().len())
-            .max()
-            .unwrap_or(1);
-        let label_width = number_width + 3;
-        let lines = footers.iter().map(|(number, text)| {
-            let label = format!("[#{number}]");
-            let wrapped = wrap_paragraph_at(text, wrap_width.saturating_sub(label_width + 1));
-            let mut wrapped_lines = wrapped.lines();
-            let first = wrapped_lines.next().unwrap_or("");
-            let continuation = " ".repeat(label_width + 1);
-            std::iter::once(format!(
-                "{label:<label_width$} {first}",
-                label_width = label_width
-            ))
-            .chain(wrapped_lines.map(|line| format!("{continuation}{line}")))
-            .collect::<Vec<_>>()
-            .join("\n")
-        });
-        parts.push(lines.collect::<Vec<_>>().join("\n"));
+    match ctx.format {
+        _ if footers.is_empty() => {}
+        Format::Markdown => {
+            for (number, text) in &footers {
+                let label = format!("[^{number}]: ");
+                let wrapped = ctx.wrap(text, wrap_width.saturating_sub(4));
+                let mut lines = wrapped.lines();
+                let mut block = format!("{label}{}", lines.next().unwrap_or(""));
+                for line in lines {
+                    block.push_str("\n    ");
+                    block.push_str(line);
+                }
+                parts.push(block);
+            }
+        }
+        Format::Pod => {
+            for (number, text) in &footers {
+                parts.push(ctx.wrap(&format!("[#{number}] {text}"), wrap_width));
+            }
+        }
+        Format::Plain => {
+            let number_width = footers
+                .keys()
+                .map(|number| number.to_string().len())
+                .max()
+                .unwrap_or(1);
+            let label_width = number_width + 3;
+            let lines = footers.iter().map(|(number, text)| {
+                let label = format!("{:<label_width$} ", format!("[#{number}]"));
+                hang(
+                    &label,
+                    &ctx.wrap(text, wrap_width.saturating_sub(label_width + 1)),
+                )
+            });
+            parts.push(lines.collect::<Vec<_>>().join("\n"));
+        }
     }
     Ok(parts.join("\n\n") + "\n")
 }
@@ -3696,6 +4251,10 @@ fn run_compose_text_inner() -> Result<ExitCode, String> {
                 println!("cli-compose-text {}", env!("CARGO_PKG_VERSION"));
                 return Ok(ExitCode::SUCCESS);
             }
+            Some("--help=formats") => {
+                println!("{}", include_str!("help/formats.txt").trim_end());
+                return Ok(ExitCode::SUCCESS);
+            }
             Some(value) if value.starts_with("--help=") => {
                 let topic = &value["--help=".len()..];
                 let help = topic_help(topic)?.replace(
@@ -3709,7 +4268,7 @@ fn run_compose_text_inner() -> Result<ExitCode, String> {
         }
     }
     let (target, args) = extract_output_option(args)?;
-    let (message, git_args) = compose(args)?;
+    let (message, git_args) = compose_for(args, Tool::Text)?;
     if !git_args.is_empty() {
         return Err(
             "cli-compose-text accepts message options only, not Git options or paths".into(),
@@ -3740,6 +4299,10 @@ pub fn run_compose_text() -> ExitCode {
 
 /// Assemble a commit message and return the arguments to forward to `git commit`.
 pub fn compose(args: Vec<OsString>) -> Result<(String, Vec<OsString>), String> {
+    compose_for(args, Tool::Commit)
+}
+
+fn compose_for(args: Vec<OsString>, tool: Tool) -> Result<(String, Vec<OsString>), String> {
     let help_requested = args
         .iter()
         .take_while(|arg| arg.as_os_str() != OsStr::new("--"))
@@ -3753,16 +4316,17 @@ pub fn compose(args: Vec<OsString>) -> Result<(String, Vec<OsString>), String> {
     } else {
         load_user_config()?
     };
-    let ParsedArgs {
-        subject,
-        sections,
-        footers,
-        wrap_width,
-        charset,
-        git_args,
-    } = parse_args(args, &config)?;
-    let message = format_message(subject, sections, footers, wrap_width, charset)?;
-    Ok((message, git_args))
+    let parsed = parse_args(args, &config, tool)?;
+    let ctx = RenderCtx {
+        width: parsed.wrap_width,
+        nowrap: parsed.nowrap,
+        charset: parsed.charset,
+        format: parsed.format,
+        tool,
+        bullet: parsed.bullet,
+    };
+    let message = format_message(parsed.subject, parsed.sections, parsed.footers, &ctx)?;
+    Ok((message, parsed.git_args))
 }
 
 /// Run `git commit` using the composed message and forwarded arguments.

@@ -537,6 +537,17 @@ Output:
 [ ] Backfill
 ```
 
+`--bullet-char` chooses the bullet: `-`, `*` (the default) or `+`. With it,
+checklist items also get the bullet, so `--bullet-char=-` turns the checklist
+above into a markdown task list:
+
+```text
+- [x] Schema
+- [ ] Backfill
+```
+
+`bullet_char` in `~/.compose-commit.toml` sets the same default.
+
 ## Numbered footers
 
 Put a `[#N]` reference in a `--text` paragraph or `--line`, then define its
@@ -678,6 +689,58 @@ configuration and program version are also unchanged; without a seed, choices
 vary between runs. Adding speakers can change the result of an existing seed
 across versions. Specify the speaker and placement explicitly when the exact
 artwork needs to remain stable across upgrades.
+
+## Markdown and POD output
+
+These options belong to `cli-compose-text` only; `git-compose-commit` rejects
+them with an error rather than passing them to Git.
+
+`--format=markdown` or `--format=pod` renders the same message options for a
+markdown file or a POD document. Plain output stays the default, and `format`
+in `~/.compose-commit.toml` changes it for `cli-compose-text`.
+
+```sh
+cli-compose-text --format=markdown --heading '2:Layer 1' \
+  --text 'Keep readers on the previous generation.' \
+  --bullets --list-item 'Validate' --list-item 'Publish' \
+  --code-lang sh --code 'make check'
+```
+
+Output:
+
+````text
+## Layer 1
+
+Keep readers on the previous generation.
+
+- Validate
+- Publish
+
+```sh
+make check
+```
+````
+
+- `--heading LEVEL:TEXT` adds a heading from level 1 to 6. Plain and
+  markdown output write `## TEXT`; POD writes `=head2 TEXT`.
+- `--code TEXT` and `--code-file PATH` add code that is neither wrapped nor
+  indented. `--code-file -` reads stdin. A preceding `--code-lang LANG` sets
+  the fence language. The fence is longer than any run of backticks in the
+  code. POD indents code as a verbatim block.
+- `--wrap-width 0` turns wrapping off. GitHub shows line breaks in pull request
+  descriptions and comments as written, so text for them should not be wrapped.
+
+Markdown output uses `-` bullets, nests lists under their parent item's text,
+writes checklists as task lists, tables as pipe tables and footers as `[^N]`
+footnotes, and fences charts, bubbles and other drawings as `text`. POD output
+uses `=over` and `=item` lists, `B<Note:>` callouts and verbatim blocks for
+tables and drawings. Text is not escaped: write `` `code` `` or `C<code>`
+yourself.
+
+Wrapping keeps code spans, links and POD formatting codes such as
+`C<< $x->{y} >>` on one line. It never starts a line with text the format would
+read as markup: `-`, `1.`, `#` or `>` in markdown, or `=` in POD. Commit
+messages get only the `#` rule, since Git may strip such a line as a comment.
 
 ## How this interacts with Git
 
