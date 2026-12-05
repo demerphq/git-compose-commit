@@ -43,10 +43,10 @@ its `dot` command on your `PATH` (for example, `brew install graphviz`). Use
 with examples and their output. Use `--version` to print the installed version.
 
 To focus on one subject, use `--help=TOPIC`. Available topics are `message`,
-`output`, `tables`, `lists`, `footers`, `charts`, `flowcharts`, `visuals`, `bubbles`, and
-`examples`. For instance, `--help=tables` shows the table options and table
-example, while `--help=examples` gathers commands with their output. Use `-h`
-to see the quick synopsis and topic list.
+`output`, `tables`, `lists`, `footers`, `charts`, `flowcharts`, `visuals`,
+`bubbles`, and `examples`. For instance, `--help=tables` shows the table options
+and table example, while `--help=examples` gathers commands with their output.
+Use `-h` to see the quick synopsis and topic list.
 
 For an assistant or a script composing a message, a useful workflow is to
 read the relevant topic, choose the sections you need, and preview with

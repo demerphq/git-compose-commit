@@ -42,7 +42,8 @@ and avoid unnecessary abstractions.
 - [x] Fix branching flowchart labels consisting only of zero-width combining
   marks; the current grid reserves a cell for them.
 - [x] Add --charset=ascii|unicode, defaulting to ASCII.
-- [x] Introduce shared character palettes for borders, arrows, bars, and other graphical elements.
+- [x] Introduce shared character palettes for borders, arrows, bars, and other
+  graphical elements.
 - [x] Support Unicode box-drawing and block characters where useful.
 - [x] Handle Unicode display widths correctly.
 - [x] Preserve existing ASCII output exactly.
@@ -57,7 +58,8 @@ and avoid unnecessary abstractions.
 - [x] Handle negative values, constant sequences, and invalid inputs.
 - [x] Support existing alignment conventions.
 - [x] Reuse chart parsing/scaling where practical.
-- [x] Design the renderer to return a string suitable for future use in fields and table cells.
+- [x] Design the renderer to return a string suitable for future use in fields
+  and table cells.
 
 Example:
 
@@ -207,7 +209,8 @@ interpolation syntaxes. Preserve existing CLI compatibility.
 - [x] Update corresponding agent skills.
 - [x] Test ASCII and Unicode output, alignment, wrapping, and edge cases.
 - [x] Preserve existing output through regression tests.
-- [x] Keep the README concise; detailed syntax belongs in topic help or reference documentation.
+- [x] Keep the README concise; detailed syntax belongs in topic help or
+  reference documentation.
 
 ## Suggested priority
 
@@ -321,8 +324,8 @@ nothing is reprinted from an AST.
   and its into_offset_iter source ranges to locate headings, list items and
   paragraphs. Fenced and indented code, tables, HTML and link reference
   definitions are opaque.
-- [ ] Plain text: a looser mode for commit messages and plain files, recognising
-  only paragraphs and the lists this tool emits.
+- [x] Plain text: --format plain and .txt files use the markdown model, which
+  fits the composer's plain output, and new text is written in the plain style.
 - [x] Detect the format from the file extension (.pod, .pm, .pl, .md); --format
   overrides it.
 
@@ -427,9 +430,9 @@ separate documentation.
 - [x] Text-only options also get --compose- prefixed aliases. They are not
   needed to avoid Git collisions, but keep the rule that every compose option
   has one.
-- [ ] Shared wrapper: never begin a wrapped line with #, ideally with Git's
-  core.commentChar. With --edit or --cleanup=strip passed through, Git deletes
-  such lines from the commit.
+- [x] Shared wrapper: never begin a wrapped line with #, or with the prefix in
+  Git's core.commentString or core.commentChar. With --edit or --cleanup=strip
+  passed through, Git deletes such lines from the commit.
 - [x] Give cli-compose-text its own help topics for text-only features instead
   of reusing git-compose-commit topics with string replacement, and keep them
   out of git-compose-commit help and skills.

@@ -1,11 +1,11 @@
 # Agent integration
 
-Both executables include the same twelve [Agent Skills](https://agentskills.io/specification):
-one cover skill for general text, one for Git commits, and focused skills for
-message composition, output, tables, lists, footers, charts, flowcharts,
-visual decorations, bubbles, and editing markdown and POD documents. They tell
-agents when and how to use the tool; `--help=TOPIC` supplies detailed syntax
-and examples.
+Both executables include the same twelve
+[Agent Skills](https://agentskills.io/specification): one cover skill for
+general text, one for Git commits, and focused skills for message composition,
+output, tables, lists, footers, charts, flowcharts, visual decorations, bubbles,
+and editing markdown and POD documents. They tell agents when and how to use the
+tool; `--help=TOPIC` supplies detailed syntax and examples.
 
 List and inspect skills without invoking Git or loading user configuration:
 
@@ -89,9 +89,10 @@ Do not create a commit solely because this instruction exists.
 
 ## CLIAS queries
 
-Both executables answer standalone queries from their shared skill catalog.
-For `git-compose-commit`, these queries address the wrapper itself. Query `git`
-directly for any skills it provides. [CLIAS specification](https://github.com/demerphq/clias)
+Both executables answer standalone queries from their shared skill catalog. For
+`git-compose-commit`, these queries address the wrapper itself. Query `git`
+directly for any skills it provides.
+[CLIAS specification](https://github.com/demerphq/clias)
 
 - `--agent-usage-list-skills` writes one ASCII line per skill with a tab
   between its name and its printable ASCII description.

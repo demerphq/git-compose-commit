@@ -80,7 +80,8 @@ only needed for branching flowcharts.
 
 - Compose wrapped paragraphs, literal details, fields, and callouts.
 - Arrange lists, tables, and numbered footers.
-- Draw bar charts, sparklines, progress bars, and linear or branching flowcharts.
+- Draw bar charts, sparklines, progress bars, and linear or branching
+  flowcharts.
 - Add checklists, banners, badges, and stamps when they help the message.
 - Add a speech or thought bubble, complete with a talking animal. The cat
   cannot review the patch, sadly.

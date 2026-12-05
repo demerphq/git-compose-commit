@@ -1,0 +1,6 @@
+root = true
+
+# Markdown in this repository is wrapped at 80 columns. cli-compose-text
+# edit, check and reflow read this.
+[*.md]
+max_line_length = 80
