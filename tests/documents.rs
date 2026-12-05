@@ -1,0 +1,394 @@
+//! End-to-end tests for cli-compose-text edit, check and reflow.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
+/// A scratch directory that is also used as HOME, so no user
+/// configuration leaks into the tests.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("cli-compose-text-docs-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir(&path).expect("create scratch directory");
+        Self(path)
+    }
+
+    fn write(&self, name: &str, contents: &str) -> PathBuf {
+        let path = self.0.join(name);
+        fs::write(&path, contents).expect("write scratch file");
+        path
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.0.join(name)).expect("read scratch file")
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
+            .args(args)
+            .env("HOME", &self.0)
+            .current_dir(&self.0)
+            .output()
+            .expect("run cli-compose-text")
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let output = self.run(args);
+        assert!(
+            output.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("UTF-8 output")
+    }
+
+    fn fails(&self, args: &[&str]) -> String {
+        let output = self.run(args);
+        assert!(!output.status.success(), "{args:?} unexpectedly succeeded");
+        String::from_utf8(output.stderr).expect("UTF-8 error")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn path(path: &Path) -> &str {
+    path.to_str().expect("UTF-8 path")
+}
+
+const TODO: &str = "\
+# Plan
+
+## Release
+
+- [x] Build the release.
+- [ ] Recheck the published release assets and package-manager
+  installations.
+  - nested detail
+- [ ] Review the license.
+
+Closing paragraph.
+
+## Docs
+
+1. First step.
+2. Second step.
+";
+
+#[test]
+fn replace_keeps_marker_box_children_and_other_bytes() {
+    let dir = Scratch::new();
+    dir.write("todo.md", TODO);
+    dir.ok(&[
+        "edit",
+        "todo.md",
+        "--wrap-width=40",
+        "--at",
+        "heading:Release/item:Recheck",
+        "--replace",
+        "--text",
+        "Recheck the assets once the mirrors have caught up with the release.",
+    ]);
+    let expected = TODO.replace(
+        "- [ ] Recheck the published release assets and package-manager\n  installations.\n",
+        "- [ ] Recheck the assets once the\n  mirrors have caught up with the\n  release.\n",
+    );
+    assert_eq!(dir.read("todo.md"), expected);
+}
+
+#[test]
+fn checklist_item_content_changes_the_box() {
+    let dir = Scratch::new();
+    dir.write("todo.md", TODO);
+    let diff = dir.ok(&[
+        "edit",
+        "todo.md",
+        "--at=item:Review",
+        "--replace",
+        "--checklist-item",
+        "done:Review the license.",
+        "--diff",
+    ]);
+    assert!(
+        diff.contains("-- [ ] Review the license.\n+- [x] Review the license.\n"),
+        "{diff}"
+    );
+    // --diff leaves the file alone.
+    assert_eq!(dir.read("todo.md"), TODO);
+}
+
+#[test]
+fn siblings_follow_the_target_list() {
+    let dir = Scratch::new();
+    dir.write("todo.md", TODO);
+    let out = dir.ok(&[
+        "edit",
+        "todo.md",
+        "--at",
+        "item:Second",
+        "--after",
+        "--text",
+        "Third step.",
+        "--stdout",
+    ]);
+    assert!(out.contains("2. Second step.\n3. Third step.\n"), "{out}");
+    let out = dir.ok(&[
+        "edit",
+        "todo.md",
+        "--at",
+        "item:Build",
+        "--before",
+        "--text",
+        "Plan the release.",
+        "--stdout",
+    ]);
+    // A new item in a checklist gets an empty box.
+    assert!(
+        out.contains("- [ ] Plan the release.\n- [x] Build the release.\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn append_adds_nested_items_and_section_text() {
+    let dir = Scratch::new();
+    dir.write("todo.md", TODO);
+    let out = dir.ok(&[
+        "edit",
+        "todo.md",
+        "--at",
+        "item:Review",
+        "--append",
+        "--bullets",
+        "--list-item",
+        "child",
+        "--stdout",
+    ]);
+    assert!(
+        out.contains("- [ ] Review the license.\n  - child\n"),
+        "{out}"
+    );
+    let out = dir.ok(&[
+        "edit",
+        "todo.md",
+        "--at",
+        "item:Recheck",
+        "--append",
+        "--text",
+        "second detail",
+        "--stdout",
+    ]);
+    assert!(
+        out.contains("  - nested detail\n  - second detail\n"),
+        "{out}"
+    );
+    let out = dir.ok(&[
+        "edit",
+        "todo.md",
+        "--at",
+        "heading:Release",
+        "--append",
+        "--code-lang",
+        "sh",
+        "--code",
+        "make release",
+        "--stdout",
+    ]);
+    assert!(
+        out.contains("Closing paragraph.\n\n```sh\nmake release\n```\n\n## Docs"),
+        "{out}"
+    );
+}
+
+#[test]
+fn delete_and_show() {
+    let dir = Scratch::new();
+    dir.write("todo.md", TODO);
+    assert_eq!(
+        dir.ok(&["edit", "todo.md", "--at", "item:Recheck", "--show"]),
+        "- [ ] Recheck the published release assets and package-manager\n  installations.\n  - nested detail\n"
+    );
+    dir.ok(&["edit", "todo.md", "--at", "para:Closing", "--delete"]);
+    assert_eq!(
+        dir.read("todo.md"),
+        TODO.replace("Closing paragraph.\n\n", "")
+    );
+}
+
+#[test]
+fn ambiguous_and_missing_selectors_fail_with_candidates() {
+    let dir = Scratch::new();
+    dir.write("todo.md", TODO);
+    let error = dir.fails(&["edit", "todo.md", "--at", "item:R", "--show"]);
+    assert!(error.contains("matches 2 items"), "{error}");
+    let error = dir.fails(&["edit", "todo.md", "--at", "item:Nope", "--show"]);
+    assert!(error.contains("candidates:"), "{error}");
+    let error = dir.fails(&["edit", "todo.md", "--at", "item:Review", "--replace"]);
+    assert!(error.contains("needs content"), "{error}");
+    let error = dir.fails(&["edit", "notes.txt", "--at", "item:x", "--show"]);
+    assert!(error.contains("could not read"), "{error}");
+    dir.write("notes.txt", "x\n");
+    let error = dir.fails(&["edit", "notes.txt", "--at", "item:x", "--show"]);
+    assert!(error.contains("--format markdown"), "{error}");
+}
+
+#[test]
+fn crlf_final_newline_permissions_and_symlinks_survive() {
+    let dir = Scratch::new();
+    let crlf = TODO.replace('\n', "\r\n");
+    let crlf = crlf.strip_suffix("\r\n").unwrap();
+    dir.write("real.md", crlf);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir.0.join("real.md"), fs::Permissions::from_mode(0o640)).unwrap();
+        std::os::unix::fs::symlink("real.md", dir.0.join("link.md")).unwrap();
+    }
+    let target = if cfg!(unix) { "link.md" } else { "real.md" };
+    dir.ok(&[
+        "edit",
+        target,
+        "--at",
+        "item:Second",
+        "--replace",
+        "--text",
+        "Final step.",
+    ]);
+    let result = dir.read("real.md");
+    assert_eq!(result, crlf.replace("2. Second step.", "2. Final step."));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(fs::symlink_metadata(dir.0.join("link.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let mode = fs::metadata(dir.0.join("real.md"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o640);
+    }
+}
+
+#[test]
+fn check_reports_and_sets_exit_status() {
+    let dir = Scratch::new();
+    let file = dir.write(
+        "doc.md",
+        "Short.\n\nThis line is much too long for the margin we ask for here.\n\n```\ncode is never checked, however long the line happens to be\n```\n",
+    );
+    let output = dir.run(&["check", "--wrap-width", "30", path(&file)]);
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    assert!(
+        stdout.contains("doc.md:3: line is 58 columns, past the 30-column margin"),
+        "{stdout}"
+    );
+    assert_eq!(dir.ok(&["check", "--wrap-width", "80", path(&file)]), "");
+}
+
+#[test]
+fn editorconfig_sets_the_margin() {
+    let dir = Scratch::new();
+    dir.write(
+        ".editorconfig",
+        "root = true\n[*.md]\nmax_line_length = 30\n",
+    );
+    dir.write(
+        "doc.md",
+        "This line is much too long for a thirty column margin.\n",
+    );
+    let output = dir.run(&["check", "doc.md"]);
+    assert_eq!(output.status.code(), Some(1));
+    let out = dir.ok(&["reflow", "doc.md", "--all", "--stdout"]);
+    assert_eq!(
+        out,
+        "This line is much too long for\na thirty column margin.\n"
+    );
+}
+
+#[test]
+fn reflow_by_lines_touches_only_those_paragraphs() {
+    let dir = Scratch::new();
+    dir.write("doc.md", "one two\nthree\n\nfour five\nsix\n");
+    dir.ok(&["reflow", "doc.md", "--lines", "4-4"]);
+    assert_eq!(dir.read("doc.md"), "one two\nthree\n\nfour five six\n");
+    let error = dir.fails(&["reflow", "doc.md"]);
+    assert!(error.contains("exactly one of"), "{error}");
+}
+
+const POD: &str = "\
+=head1 NAME
+
+sample - a sample
+
+=head2 Changes
+
+=over 4
+
+=item *
+
+Regex compilation is faster.
+
+=back
+
+=cut
+";
+
+#[test]
+fn pod_edit_and_check() {
+    let dir = Scratch::new();
+    dir.write("doc.pod", POD);
+    dir.ok(&[
+        "edit",
+        "doc.pod",
+        "--at",
+        "head2:Changes/item:Regex",
+        "--after",
+        "--text",
+        "Hash iteration is quicker when C<keys> is called in void context.",
+        "--wrap-width",
+        "40",
+    ]);
+    assert_eq!(
+        dir.read("doc.pod"),
+        POD.replace(
+            "Regex compilation is faster.\n",
+            "Regex compilation is faster.\n\n=item *\n\nHash iteration is quicker when C<keys>\nis called in void context.\n"
+        )
+    );
+    let long = format!(
+        "=over 4\n\n=item *\n\nText.\n\n    {}\n\n=back\n",
+        "x".repeat(71)
+    );
+    dir.write("long.pod", &long);
+    let output = dir.run(&["check", "long.pod"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("podcheck allows 70"));
+}
+
+#[test]
+fn subcommand_help_and_commit_tool_rejections() {
+    let dir = Scratch::new();
+    assert!(dir.ok(&["edit", "--help"]).contains("SELECTORS"));
+    let output = Command::new(env!("CARGO_BIN_EXE_git-compose-commit"))
+        .args(["--code", "x", "--stdout"])
+        .env("HOME", &dir.0)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("--code is only available in cli-compose-text"));
+}

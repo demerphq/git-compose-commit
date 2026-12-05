@@ -742,6 +742,50 @@ Wrapping keeps code spans, links and POD formatting codes such as
 read as markup: `-`, `1.`, `#` or `>` in markdown, or `=` in POD. Commit
 messages get only the `#` rule, since Git may strip such a line as a comment.
 
+## Editing markdown and POD files
+
+`cli-compose-text edit`, `check` and `reflow` work on existing markdown and POD
+files. They change only the lines they select and copy every other byte
+through, so a one-item change makes a one-item diff. The format comes from the
+file extension: `.md` is markdown, `.pod` is POD, and `.pm`, `.pl` and `.t`
+hold POD embedded in Perl. `--format` overrides it.
+
+A selector names a block by a path of `KIND:TEXT` steps, each searched inside
+the block the previous step found. `KIND` is `heading`, `head1` to `head6`,
+`list`, `item` or `para`. `TEXT` matches the start of the block's text with
+whitespace collapsed and list markers and checkboxes ignored. A number picks
+the Nth block of that kind instead. Every step must match exactly one block;
+otherwise the command fails and lists the candidates with their line numbers.
+
+```sh
+cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \
+  --replace --checklist-item 'done:Recheck the published release assets.'
+```
+
+The replacement keeps the item's marker, indent and nested items and is
+wrapped to the file's margin. Other actions are `--show`, `--before`,
+`--after`, `--append` (nested items, list items, or text at the end of a
+section), `--delete` and `--reflow`. `--subtree` makes `--replace` replace an
+item's nested items, or a heading's whole section. New items take the marker,
+numbering and indent of the list they join. `--diff` prints a unified diff and
+`--stdout` prints the changed file; otherwise the file is replaced in place,
+keeping its permissions, line endings and final newline.
+
+`check` reports prose lines past the margin and exits with status 1 when it
+finds any. It skips code, tables and HTML, and reports a single long word or
+a long heading as a note only. For POD it applies podcheck's rule for verbatim
+blocks: 78 columns, counting a base indent of 4 and the indent of every
+enclosing `=over`.
+
+`reflow` rewraps paragraphs and list items. Give `--all`, `--lines 10-20` or
+`--at SELECTOR`; there is no default, so that unrelated paragraphs are not
+rewrapped by accident. For markdown it compares the rendered HTML before and
+after, and leaves out any change that would render differently.
+
+The margin comes from `--wrap-width`, then the file's `.editorconfig`
+`max_line_length`, then `wrap_width` in `~/.compose-commit.toml`, then 72. Run
+`cli-compose-text --help=documents` for the full reference.
+
 ## How this interacts with Git
 
 When neither `--stdout` nor `--output` is present, the tool writes the
@@ -788,6 +832,10 @@ RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked
 The test suite includes:
 
 - `src/tests/mod.rs` has unit tests for parsing and formatting.
+- `src/document/tests.rs` tests the markdown and POD block model. It also
+  rewraps the repository's own markdown at several widths and checks that the
+  rendered HTML does not change.
+- `tests/documents.rs` runs `edit`, `check` and `reflow` on temporary files.
 - `tests/end_to_end.rs` runs the executable in temporary Git repositories
   and checks the resulting commits.
 - `tests/fixtures/` has readable argument-and-output examples. Each line

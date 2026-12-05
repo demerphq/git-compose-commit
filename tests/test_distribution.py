@@ -30,7 +30,7 @@ class DistributionTests(unittest.TestCase):
             result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             files = list((Path(tmp) / ".agents/skills").glob("*/SKILL.md"))
-            self.assertEqual(len(files), 11)
+            self.assertEqual(len(files), 12)
             self.assertTrue(all(path.with_name(".clias").is_file() for path in files))
             before = {path: path.read_bytes() for path in files}
             result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)

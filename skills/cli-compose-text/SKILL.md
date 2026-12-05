@@ -14,7 +14,8 @@ cli-compose skills when a table, list, chart, or other feature fits.
 
 For a markdown or POD document, add --format=markdown or --format=pod, use
 --heading LEVEL:TEXT for headings and --code for code blocks; see
---help=formats.
+--help=formats. To change part of an existing markdown or POD file, use the
+cli-compose-documents skill rather than editing wrapped text by hand.
 
 When preparing a Git commit, follow the user's instructions and repository
 conventions. Use the git-compose-commit skill for the Git-specific workflow;

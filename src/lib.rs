@@ -10,6 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 mod agent_usage;
+mod document;
 mod wrap;
 // Keep the vendored producer and license in sync with the CLIAS Rust crate.
 mod clias;
@@ -4255,6 +4256,10 @@ fn run_compose_text_inner() -> Result<ExitCode, String> {
                 println!("{}", include_str!("help/formats.txt").trim_end());
                 return Ok(ExitCode::SUCCESS);
             }
+            Some("--help=documents") => {
+                println!("{}", include_str!("help/documents.txt").trim_end());
+                return Ok(ExitCode::SUCCESS);
+            }
             Some(value) if value.starts_with("--help=") => {
                 let topic = &value["--help=".len()..];
                 let help = topic_help(topic)?.replace(
@@ -4266,6 +4271,13 @@ fn run_compose_text_inner() -> Result<ExitCode, String> {
             }
             _ => {}
         }
+    }
+    if let Some(command) = args
+        .first()
+        .and_then(|arg| arg.to_str())
+        .filter(|arg| document::cli::SUBCOMMANDS.contains(arg))
+    {
+        return document::cli::run(command, &args[1..]);
     }
     let (target, args) = extract_output_option(args)?;
     let (message, git_args) = compose_for(args, Tool::Text)?;

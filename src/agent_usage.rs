@@ -51,6 +51,10 @@ const SKILLS: &[(&str, &str)] = &[
         "cli-compose-bubbles",
         include_str!("../skills/cli-compose-bubbles/SKILL.md"),
     ),
+    (
+        "cli-compose-documents",
+        include_str!("../skills/cli-compose-documents/SKILL.md"),
+    ),
 ];
 
 const EXTRACTOR: &[SupportingFile<'static>] = &[SupportingFile {

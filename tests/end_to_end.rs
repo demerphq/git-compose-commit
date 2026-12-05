@@ -559,7 +559,7 @@ fn agent_skills_are_standalone_deterministic_and_extractable() {
         .map(|line| line.split_once('\t').expect("skill name and description"))
         .collect::<Vec<_>>();
     let names: Vec<_> = rows.iter().map(|(name, _)| *name).collect();
-    assert_eq!(rows.len(), 11);
+    assert_eq!(rows.len(), 12);
     let mut files = fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/skills"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -729,7 +729,7 @@ fn agent_skills_synchronize_one_or_all_skills() {
     assert!(all.status.success(), "{:?}", all.stderr);
     assert!(all.stdout.is_empty());
     let destination = repo.path().join("all skills");
-    assert_eq!(fs::read_dir(&destination).unwrap().count(), 11);
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 12);
     assert!(destination.join("cli-compose-text/SKILL.md").is_file());
 
     let output_arg = "--agent-usage-output-dir=invalid";

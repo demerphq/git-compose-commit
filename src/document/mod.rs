@@ -1,0 +1,567 @@
+//! A lossless block model of markdown and POD files.
+//!
+//! The editor never reprints a document from a syntax tree. It finds the
+//! byte range of each heading, list, item and paragraph, and replaces only
+//! the lines it was asked to change; every other byte is copied through.
+use std::ops::Range;
+
+pub(crate) mod cli;
+mod editorconfig;
+mod markdown;
+mod pod;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DocFormat {
+    Markdown,
+    Pod,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Heading(usize),
+    List,
+    Item,
+    Para,
+    /// Code, verbatim, tables, HTML and other blocks the editor leaves alone.
+    Other,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Heading(_) => "heading",
+            Kind::List => "list",
+            Kind::Item => "item",
+            Kind::Para => "para",
+            Kind::Other => "block",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Marker {
+    Bullet(char),
+    Number(usize, char),
+    /// A POD =item with a label instead of a bullet or number.
+    Definition,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ItemInfo {
+    pub(crate) marker: Marker,
+    /// Markdown: the column of the marker.
+    pub(crate) indent: usize,
+    /// Markdown: the width of the marker and the spaces after it.
+    pub(crate) marker_width: usize,
+    pub(crate) checkbox: Option<bool>,
+    /// POD: the item text is on the =item line itself.
+    pub(crate) inline_text: bool,
+    /// Markdown: byte offsets of the marker and of the item's text.
+    pub(crate) marker_offset: usize,
+    pub(crate) text_offset: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Block {
+    pub(crate) kind: Kind,
+    /// Whole lines, from the start of the first to after the last newline.
+    pub(crate) range: Range<usize>,
+    /// The lines holding the block's own text: an item's first paragraph,
+    /// a heading's line. Empty for blocks without text.
+    pub(crate) own: Range<usize>,
+    /// Whitespace-normalized text for selector matching.
+    pub(crate) text: String,
+    pub(crate) children: Vec<usize>,
+    pub(crate) item: Option<ItemInfo>,
+    /// Lists whose items are separated by blank lines.
+    pub(crate) loose: bool,
+    /// POD verbatim paragraph.
+    pub(crate) verbatim: bool,
+    /// POD verbatim blocks: total indent of the enclosing =over blocks.
+    pub(crate) over_indent: usize,
+}
+
+impl Block {
+    fn new(kind: Kind, range: Range<usize>) -> Self {
+        Self {
+            kind,
+            own: range.clone(),
+            range,
+            text: String::new(),
+            children: Vec::new(),
+            item: None,
+            loose: false,
+            verbatim: false,
+            over_indent: 0,
+        }
+    }
+}
+
+pub(crate) struct Doc {
+    pub(crate) format: DocFormat,
+    pub(crate) src: String,
+    pub(crate) blocks: Vec<Block>,
+    /// Top-level blocks, with headings already nesting their sections.
+    pub(crate) roots: Vec<usize>,
+}
+
+impl Doc {
+    pub(crate) fn parse(format: DocFormat, src: String, embedded_pod: bool) -> Self {
+        let (blocks, flat) = match format {
+            DocFormat::Markdown => markdown::parse(&src),
+            DocFormat::Pod => pod::parse(&src, embedded_pod),
+        };
+        let mut doc = Doc {
+            format,
+            src,
+            blocks,
+            roots: Vec::new(),
+        };
+        doc.roots = doc.nest_sections(flat);
+        doc
+    }
+
+    /// Give each heading the following blocks up to the next heading of the
+    /// same or a higher level, and extend its range to cover them.
+    fn nest_sections(&mut self, flat: Vec<usize>) -> Vec<usize> {
+        let mut roots = Vec::new();
+        let mut open: Vec<usize> = Vec::new();
+        for index in flat {
+            if let Kind::Heading(level) = self.blocks[index].kind {
+                while let Some(&top) = open.last() {
+                    match self.blocks[top].kind {
+                        Kind::Heading(other) if other >= level => {
+                            open.pop();
+                        }
+                        _ => break,
+                    }
+                }
+                match open.last() {
+                    Some(&parent) => self.blocks[parent].children.push(index),
+                    None => roots.push(index),
+                }
+                open.push(index);
+            } else {
+                match open.last() {
+                    Some(&parent) => self.blocks[parent].children.push(index),
+                    None => roots.push(index),
+                }
+            }
+        }
+        for &root in &roots {
+            self.extend_section(root);
+        }
+        roots
+    }
+
+    fn extend_section(&mut self, index: usize) -> usize {
+        let children = self.blocks[index].children.clone();
+        let mut end = self.blocks[index].range.end;
+        for child in children {
+            end = end.max(self.extend_section(child));
+        }
+        self.blocks[index].range.end = end;
+        end
+    }
+
+    pub(crate) fn line_of(&self, offset: usize) -> usize {
+        self.src[..offset].matches('\n').count() + 1
+    }
+
+    fn describe(&self, index: usize) -> String {
+        let block = &self.blocks[index];
+        let mut text: String = block.text.chars().take(60).collect();
+        if block.text.chars().count() > 60 {
+            text.push_str("...");
+        }
+        format!(
+            "  line {}: {} {text}",
+            self.line_of(block.range.start),
+            block.kind.name()
+        )
+    }
+
+    /// All blocks below `scope` (the whole document when None).
+    fn descendants(&self, scope: Option<usize>, nearest_of: Option<StepKind>) -> Vec<usize> {
+        let mut found = Vec::new();
+        let start = match scope {
+            Some(index) => self.blocks[index].children.clone(),
+            None => self.roots.clone(),
+        };
+        let mut stack: Vec<usize> = start.into_iter().rev().collect();
+        while let Some(index) = stack.pop() {
+            found.push(index);
+            if nearest_of.is_some_and(|kind| kind.matches(self.blocks[index].kind)) {
+                continue;
+            }
+            stack.extend(self.blocks[index].children.iter().rev());
+        }
+        found
+    }
+
+    pub(crate) fn resolve(&self, selector: &str) -> Result<usize, String> {
+        let steps = parse_selector(selector)?;
+        let mut scope = None;
+        for step in &steps {
+            let candidates: Vec<usize> = match &step.spec {
+                Spec::Ordinal(_) => self.descendants(scope, Some(step.kind)),
+                Spec::Prefix(_) => self.descendants(scope, None),
+            }
+            .into_iter()
+            .filter(|&index| step.kind.matches(self.blocks[index].kind))
+            .collect();
+            let matches: Vec<usize> = match &step.spec {
+                Spec::Ordinal(n) => candidates.get(n - 1).copied().into_iter().collect(),
+                Spec::Prefix(prefix) => {
+                    let prefix = normalize(prefix);
+                    candidates
+                        .iter()
+                        .copied()
+                        .filter(|&index| self.blocks[index].text.starts_with(&prefix))
+                        .collect()
+                }
+            };
+            match matches.as_slice() {
+                [one] => scope = Some(*one),
+                [] => {
+                    let mut message = format!("no {} matches '{}'", step.kind.name(), step.raw);
+                    if candidates.is_empty() {
+                        message.push_str(&format!("; there are no {}s here", step.kind.name()));
+                    } else {
+                        message.push_str("; candidates:");
+                        for &index in candidates.iter().take(12) {
+                            message.push('\n');
+                            message.push_str(&self.describe(index));
+                        }
+                        if candidates.len() > 12 {
+                            message
+                                .push_str(&format!("\n  ... and {} more", candidates.len() - 12));
+                        }
+                    }
+                    return Err(message);
+                }
+                many => {
+                    let mut message = format!(
+                        "'{}' matches {} {}s; add text or a parent step to choose one:",
+                        step.raw,
+                        many.len(),
+                        step.kind.name()
+                    );
+                    for &index in many.iter().take(12) {
+                        message.push('\n');
+                        message.push_str(&self.describe(index));
+                    }
+                    return Err(message);
+                }
+            }
+        }
+        scope.ok_or_else(|| "empty selector".to_owned())
+    }
+
+    /// Blocks whose own text is prose the reflow and check commands handle.
+    pub(crate) fn prose_blocks(&self) -> Vec<usize> {
+        let mut found = Vec::new();
+        let mut stack: Vec<usize> = self.roots.iter().rev().copied().collect();
+        while let Some(index) = stack.pop() {
+            let block = &self.blocks[index];
+            let prose = match self.format {
+                DocFormat::Markdown => matches!(block.kind, Kind::Para | Kind::Item),
+                // POD item text is either on the =item command, which is
+                // never rewrapped, or in its first paragraph.
+                DocFormat::Pod => block.kind == Kind::Para,
+            };
+            if prose && !block.own.is_empty() {
+                found.push(index);
+            }
+            stack.extend(block.children.iter().rev());
+        }
+        found.sort_by_key(|&index| self.blocks[index].own.start);
+        found.dedup_by_key(|index| self.blocks[*index].own.clone());
+        found
+    }
+
+    /// Every block, depth first.
+    pub(crate) fn all_blocks(&self) -> Vec<usize> {
+        let mut found = Vec::new();
+        let mut stack: Vec<usize> = self.roots.iter().rev().copied().collect();
+        while let Some(index) = stack.pop() {
+            found.push(index);
+            stack.extend(self.blocks[index].children.iter().rev());
+        }
+        found
+    }
+}
+
+pub(crate) fn normalize(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Extend a byte range to whole lines and drop trailing blank lines.
+pub(crate) fn whole_lines(src: &str, range: Range<usize>) -> Range<usize> {
+    let start = src[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    let mut end = range.end.max(start);
+    if end > start && src.as_bytes()[end - 1] != b'\n' {
+        end = src[end..].find('\n').map_or(src.len(), |i| end + i + 1);
+    }
+    // Drop blank lines at the end.
+    while end > start {
+        let body = &src[start..end];
+        let body = body.strip_suffix('\n').unwrap_or(body);
+        let last = body.rfind('\n').map_or(0, |i| i + 1);
+        if !body[last..].trim().is_empty() {
+            break;
+        }
+        end = start + last;
+    }
+    start..end
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StepKind {
+    Heading(Option<usize>),
+    List,
+    Item,
+    Para,
+}
+
+impl StepKind {
+    fn matches(self, kind: Kind) -> bool {
+        match (self, kind) {
+            (StepKind::Heading(None), Kind::Heading(_)) => true,
+            (StepKind::Heading(Some(want)), Kind::Heading(level)) => want == level,
+            (StepKind::List, Kind::List)
+            | (StepKind::Item, Kind::Item)
+            | (StepKind::Para, Kind::Para) => true,
+            _ => false,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            StepKind::Heading(_) => "heading",
+            StepKind::List => "list",
+            StepKind::Item => "item",
+            StepKind::Para => "para",
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Spec {
+    Prefix(String),
+    Ordinal(usize),
+}
+
+#[derive(Debug)]
+struct Step {
+    kind: StepKind,
+    spec: Spec,
+    raw: String,
+}
+
+fn step_kind(name: &str) -> Option<StepKind> {
+    Some(match name {
+        "heading" => StepKind::Heading(None),
+        "list" => StepKind::List,
+        "item" => StepKind::Item,
+        "para" => StepKind::Para,
+        _ => {
+            let level = name.strip_prefix("head")?.parse::<usize>().ok()?;
+            if !(1..=6).contains(&level) {
+                return None;
+            }
+            StepKind::Heading(Some(level))
+        }
+    })
+}
+
+/// Parse `kind:spec/kind:spec`. A step boundary is a '/' followed by a
+/// known kind and ':', so prefixes may themselves contain slashes.
+fn parse_selector(selector: &str) -> Result<Vec<Step>, String> {
+    let mut boundaries = vec![0];
+    for (index, _) in selector.match_indices('/') {
+        let rest = &selector[index + 1..];
+        if let Some((name, _)) = rest.split_once(':') {
+            if step_kind(name).is_some() {
+                boundaries.push(index + 1);
+            }
+        }
+    }
+    let mut steps = Vec::new();
+    for (i, &start) in boundaries.iter().enumerate() {
+        let end = boundaries
+            .get(i + 1)
+            .map_or(selector.len(), |next| next - 1);
+        let raw = &selector[start..end];
+        let (name, spec) = raw
+            .split_once(':')
+            .ok_or_else(|| format!("selector step '{raw}' must be KIND:TEXT or KIND:NUMBER"))?;
+        let kind = step_kind(name).ok_or_else(|| {
+            format!(
+                "unknown selector kind '{name}'; use heading, head1 to head6, list, item or para"
+            )
+        })?;
+        let spec = spec.trim();
+        if spec.is_empty() {
+            return Err(format!("selector step '{raw}' needs text or a number"));
+        }
+        let spec = if spec.chars().all(|ch| ch.is_ascii_digit()) {
+            let n = spec
+                .parse::<usize>()
+                .map_err(|_| format!("bad number in '{raw}'"))?;
+            if n == 0 {
+                return Err(format!("selector numbers start at 1 in '{raw}'"));
+            }
+            Spec::Ordinal(n)
+        } else {
+            Spec::Prefix(spec.to_owned())
+        };
+        steps.push(Step {
+            kind,
+            spec,
+            raw: raw.to_owned(),
+        });
+    }
+    Ok(steps)
+}
+
+/// A replacement of whole lines.
+#[derive(Clone, Debug)]
+pub(crate) struct Splice {
+    pub(crate) range: Range<usize>,
+    pub(crate) text: String,
+}
+
+pub(crate) fn apply(src: &str, splices: &[Splice]) -> String {
+    let mut sorted: Vec<&Splice> = splices.iter().collect();
+    sorted.sort_by_key(|splice| splice.range.start);
+    let mut output = String::with_capacity(src.len());
+    let mut copied = 0;
+    for splice in sorted {
+        output.push_str(&src[copied..splice.range.start]);
+        output.push_str(&splice.text);
+        copied = splice.range.end;
+    }
+    output.push_str(&src[copied..]);
+    output
+}
+
+/// Shrink a splice to the lines it actually changes, or None if it changes
+/// nothing.
+fn minimize(src: &str, splice: &Splice) -> Option<Splice> {
+    let old: Vec<&str> = src[splice.range.clone()].split_inclusive('\n').collect();
+    let new: Vec<&str> = splice.text.split_inclusive('\n').collect();
+    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old[head..]
+        .iter()
+        .rev()
+        .zip(new[head..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    if head + tail == old.len() && head + tail == new.len() {
+        return None;
+    }
+    let start = splice.range.start + old[..head].iter().map(|line| line.len()).sum::<usize>();
+    let end = splice.range.end
+        - old[old.len() - tail..]
+            .iter()
+            .map(|line| line.len())
+            .sum::<usize>();
+    Some(Splice {
+        range: start..end,
+        text: new[head..new.len() - tail].concat(),
+    })
+}
+
+/// A unified diff of line-aligned splices.
+pub(crate) fn unified_diff(name: &str, src: &str, splices: &[Splice]) -> String {
+    const CONTEXT: usize = 3;
+    let splices: Vec<Splice> = splices
+        .iter()
+        .filter_map(|splice| minimize(src, splice))
+        .collect();
+    let lines: Vec<&str> = src.split_inclusive('\n').collect();
+    let mut starts = Vec::with_capacity(lines.len() + 1);
+    let mut offset = 0;
+    for line in &lines {
+        starts.push(offset);
+        offset += line.len();
+    }
+    starts.push(offset);
+    let line_at = |offset: usize| starts.partition_point(|&start| start < offset);
+    let mut edits: Vec<(usize, usize, Vec<&str>)> = splices
+        .iter()
+        .map(|splice| {
+            (
+                line_at(splice.range.start),
+                line_at(splice.range.end),
+                splice.text.split_inclusive('\n').collect(),
+            )
+        })
+        .collect();
+    edits.sort_by_key(|edit| edit.0);
+    let mut output = format!("--- a/{name}\n+++ b/{name}\n");
+    let mut i = 0;
+    let mut shift: isize = 0;
+    while i < edits.len() {
+        let mut j = i;
+        while j + 1 < edits.len() && edits[j + 1].0 <= edits[j].1 + 2 * CONTEXT {
+            j += 1;
+        }
+        let old_start = edits[i].0.saturating_sub(CONTEXT);
+        let old_end = (edits[j].1 + CONTEXT).min(lines.len());
+        let mut body = String::new();
+        let mut cursor = old_start;
+        let mut new_count = 0;
+        for edit in &edits[i..=j] {
+            for line in &lines[cursor..edit.0] {
+                push_diff_line(&mut body, ' ', line);
+                new_count += 1;
+            }
+            for line in &lines[edit.0..edit.1] {
+                push_diff_line(&mut body, '-', line);
+            }
+            for line in &edit.2 {
+                push_diff_line(&mut body, '+', line);
+                new_count += 1;
+            }
+            cursor = edit.1;
+        }
+        for line in &lines[cursor..old_end] {
+            push_diff_line(&mut body, ' ', line);
+            new_count += 1;
+        }
+        let old_count = old_end - old_start;
+        let new_start = (old_start as isize + shift) as usize;
+        output.push_str(&format!(
+            "@@ -{} +{} @@\n",
+            hunk_range(old_start, old_count),
+            hunk_range(new_start, new_count)
+        ));
+        output.push_str(&body);
+        for edit in &edits[i..=j] {
+            shift += edit.2.len() as isize - (edit.1 - edit.0) as isize;
+        }
+        i = j + 1;
+    }
+    output
+}
+
+fn hunk_range(start: usize, count: usize) -> String {
+    match count {
+        0 => format!("{start},0"),
+        1 => format!("{}", start + 1),
+        _ => format!("{},{count}", start + 1),
+    }
+}
+
+fn push_diff_line(body: &mut String, mark: char, line: &str) {
+    body.push(mark);
+    body.push_str(line);
+    if !line.ends_with('\n') {
+        body.push_str("\n\\ No newline at end of file\n");
+    }
+}
+
+#[cfg(test)]
+mod tests;

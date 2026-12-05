@@ -41,6 +41,15 @@ file. It never invokes Git. To create an authorized commit, use the same
 message options with `git-compose-commit`, adding any Git options you need.
 The wrapper also retains its `--stdout` and `--output` preview modes.
 
+`cli-compose-text` can also write markdown or POD with `--format`, and its
+`edit`, `check` and `reflow` commands change one heading, list item or
+paragraph in an existing markdown or POD file without touching the rest:
+
+```sh
+cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \
+  --replace --checklist-item 'done:Recheck the published assets.'
+```
+
 ## Installation
 
 On macOS or Linux with Homebrew:

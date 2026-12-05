@@ -1,0 +1,82 @@
+cli-compose-text edit, check and reflow - change markdown and POD files
+
+Usage: cli-compose-text edit FILE --at SELECTOR ACTION [OPTIONS] [CONTENT]
+       cli-compose-text check [OPTIONS] FILE...
+       cli-compose-text reflow FILE (--all | --lines A-B | --at SELECTOR)
+                               [OPTIONS]
+
+These commands change only the lines they are asked to change; every other
+byte of the file is copied through unchanged. The format comes from the file
+extension: .md for markdown, .pod for POD, and .pm, .pl and .t for POD
+embedded in Perl. --format markdown|pod overrides it.
+
+SELECTORS
+
+  A selector is a path of KIND:TEXT steps separated by /. Each step searches
+  inside the block the previous step found:
+
+    --at 'heading:Performance Enhancements/item:Regex compilation'
+    --at 'head2:Lists/item:3'
+
+  KIND is heading, head1 to head6, list, item or para. TEXT matches the start
+  of the block's text with whitespace collapsed; list markers and checkboxes
+  are ignored. A number instead of text picks the Nth block of that kind,
+  counting only the nearest ones, so item:3 is the third top-level item.
+  Every step must match exactly one block; otherwise the command fails and
+  lists the candidates with their line numbers.
+
+EDIT
+
+  --show      Print the selected block; a heading includes its section
+  --replace   Replace an item's text, keeping its marker, checkbox and nested
+              items; replace a heading's title, a paragraph or a list
+  --subtree   With --replace: replace an item with its nested items, or a
+              heading with its whole section
+  --before    Insert content before the block, as a sibling
+  --after     Insert content after the block, as a sibling
+  --append    Add nested items to an item, items to a list, or content at
+              the end of a heading's own text, before any subsections
+  --delete    Remove the block, with everything nested in it
+  --reflow    Rewrap the prose inside the block
+
+  Content uses the usual message options, such as --text, --list-item,
+  --checklist-item, --heading and --code. New items take the marker, number
+  style and indent of the list they join and are wrapped to fit. --subject
+  and footers are not accepted.
+
+  Example:
+    cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \
+      --replace --checklist-item 'done:Recheck the published assets.'
+
+CHECK
+
+  Report prose lines past the margin and exit with status 1 if there are any.
+  Code, tables and HTML are skipped. A line that is one long word, and a
+  heading, cannot be wrapped and is reported as a note only. For POD,
+  verbatim lines are checked with podcheck's rule: 78 columns including a
+  base indent of 4 and the indent of every enclosing =over.
+
+REFLOW
+
+  Rewrap paragraphs and list items, leaving code, verbatim text, tables,
+  headings and paragraphs with hard line breaks alone.
+
+  --all           Rewrap every paragraph in the file
+  --lines A-B     Rewrap paragraphs touching these lines; separate several
+                  ranges with commas, as in 10-20,40-42
+  --at SELECTOR   Rewrap the prose inside one block
+
+  For markdown, a change that would make the file render differently is
+  left out and reported.
+
+OPTIONS
+
+  --wrap-width N  The margin; 0 turns wrapping off. Without it, the file's
+                  .editorconfig max_line_length is used, then wrap_width
+                  from ~/.compose-commit.toml, then 72.
+  --format F      Treat the file as markdown or pod
+  --stdout        Print the changed file instead of writing it
+  --diff          Print a unified diff instead of writing the file
+
+  Files are written through a temporary file and renamed into place, keeping
+  their permissions, line endings and final newline.

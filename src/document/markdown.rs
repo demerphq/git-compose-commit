@@ -1,0 +1,283 @@
+//! Markdown block model from pulldown-cmark source offsets.
+use pulldown_cmark::{Event, Options, Parser, Tag};
+
+use super::{normalize, whole_lines, Block, ItemInfo, Kind, Marker};
+
+pub(crate) fn options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH
+}
+
+/// Block quotes, code, tables, HTML and footnote definitions are opaque:
+/// the editor neither selects nor rewraps anything inside them.
+fn is_opaque(tag: &Tag) -> bool {
+    matches!(
+        tag,
+        Tag::BlockQuote(_)
+            | Tag::CodeBlock(_)
+            | Tag::Table(_)
+            | Tag::HtmlBlock
+            | Tag::FootnoteDefinition(_)
+            | Tag::MetadataBlock(_)
+            | Tag::DefinitionList
+    )
+}
+
+pub(crate) fn parse(src: &str) -> (Vec<Block>, Vec<usize>) {
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut flat = Vec::new();
+    // One entry per open tag: the block it created, if any.
+    let mut stack: Vec<Option<usize>> = Vec::new();
+    let mut opaque_depth = 0usize;
+    let attach = |blocks: &mut Vec<Block>,
+                  flat: &mut Vec<usize>,
+                  stack: &[Option<usize>],
+                  block: Block|
+     -> usize {
+        let index = blocks.len();
+        blocks.push(block);
+        match stack.iter().rev().find_map(|entry| *entry) {
+            Some(parent) => blocks[parent].children.push(index),
+            None => flat.push(index),
+        }
+        index
+    };
+    for (event, range) in Parser::new_ext(src, options()).into_offset_iter() {
+        if opaque_depth > 0 {
+            match event {
+                Event::Start(_) => opaque_depth += 1,
+                Event::End(_) => opaque_depth -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        match event {
+            Event::Start(tag) => {
+                let lines = whole_lines(src, range.clone());
+                let kind = if is_opaque(&tag) {
+                    opaque_depth = 1;
+                    Some(Kind::Other)
+                } else {
+                    match tag {
+                        Tag::Heading { level, .. } => Some(Kind::Heading(level as usize)),
+                        Tag::List(_) => Some(Kind::List),
+                        Tag::Item => Some(Kind::Item),
+                        Tag::Paragraph => Some(Kind::Para),
+                        _ => None,
+                    }
+                };
+                match kind {
+                    Some(Kind::Other) => {
+                        attach(
+                            &mut blocks,
+                            &mut flat,
+                            &stack,
+                            Block::new(Kind::Other, lines),
+                        );
+                    }
+                    Some(Kind::Item) if item_info(src, range.start).is_none() => {
+                        opaque_depth = 1;
+                        attach(
+                            &mut blocks,
+                            &mut flat,
+                            &stack,
+                            Block::new(Kind::Other, lines),
+                        );
+                    }
+                    Some(kind) => {
+                        let mut block = Block::new(kind, lines);
+                        if kind == Kind::Item {
+                            block.item = item_info(src, range.start);
+                        }
+                        let index = attach(&mut blocks, &mut flat, &stack, block);
+                        stack.push(Some(index));
+                    }
+                    None => stack.push(None),
+                }
+            }
+            Event::End(_) => {
+                stack.pop();
+            }
+            Event::TaskListMarker(done) => {
+                if let Some(index) = stack.iter().rev().find_map(|entry| *entry) {
+                    if let Some(item) = blocks[index].item.as_mut() {
+                        item.checkbox = Some(done);
+                    }
+                }
+            }
+            Event::Rule => {
+                let lines = whole_lines(src, range);
+                attach(
+                    &mut blocks,
+                    &mut flat,
+                    &stack,
+                    Block::new(Kind::Other, lines),
+                );
+            }
+            _ => {}
+        }
+    }
+    finish(src, &mut blocks);
+    (blocks, flat)
+}
+
+/// Fill in own ranges and matching text once all children are known.
+fn finish(src: &str, blocks: &mut [Block]) {
+    for index in 0..blocks.len() {
+        let block = blocks[index].clone();
+        match block.kind {
+            Kind::Item => {
+                let first_line_end = src[block.range.start..]
+                    .find('\n')
+                    .map_or(src.len(), |i| block.range.start + i + 1);
+                // A loose item's first paragraph is the item's own text. Its
+                // whole-line range includes the marker, so it must not also
+                // be selected or rewrapped as a paragraph of its own.
+                let first = block.children.first().copied();
+                let own = match first.map(|child| (child, &blocks[child])) {
+                    Some((child, para))
+                        if para.kind == Kind::Para && para.range.start < first_line_end =>
+                    {
+                        let own = para.range.clone();
+                        blocks[child].kind = Kind::Other;
+                        blocks[index].loose = true;
+                        own
+                    }
+                    Some((_, child)) => whole_lines(src, block.range.start..child.range.start),
+                    None => block.range.clone(),
+                };
+                let text_start = item_text_start(src, block.range.start);
+                let text = if text_start < own.end {
+                    normalize(&src[text_start..own.end])
+                } else {
+                    String::new()
+                };
+                blocks[index].own = own;
+                blocks[index].text = text;
+            }
+            Kind::Para => blocks[index].text = normalize(&src[block.range.clone()]),
+            Kind::Heading(_) => blocks[index].text = heading_text(&src[block.range.clone()]),
+            _ => {}
+        }
+    }
+    for index in 0..blocks.len() {
+        if blocks[index].kind == Kind::List {
+            let children = blocks[index].children.clone();
+            blocks[index].text = children
+                .first()
+                .map(|&child| blocks[child].text.clone())
+                .unwrap_or_default();
+            blocks[index].loose = children.iter().any(|&child| {
+                blocks[child].loose
+                    || blocks[child]
+                        .children
+                        .iter()
+                        .any(|&grandchild| blocks[grandchild].kind == Kind::Para)
+            });
+        }
+    }
+}
+
+fn heading_text(source: &str) -> String {
+    let first = source.lines().next().unwrap_or("").trim();
+    if first.starts_with('#') {
+        let text = first.trim_start_matches('#');
+        let text = text.trim_end();
+        let without_closing = text.trim_end_matches('#');
+        let text = if without_closing.ends_with(' ') || without_closing.is_empty() {
+            without_closing
+        } else {
+            text
+        };
+        normalize(text)
+    } else {
+        // Setext: every line but the underline.
+        let lines: Vec<&str> = source.lines().collect();
+        normalize(&lines[..lines.len().saturating_sub(1)].join(" "))
+    }
+}
+
+/// Parse the list marker of the item pulldown-cmark reports at `offset`.
+/// The offset may point at indentation before the marker, so skip it.
+/// None when there is no marker there, which happens with some
+/// tab-indented lists; the caller then leaves the item alone.
+pub(crate) fn item_info(src: &str, offset: usize) -> Option<ItemInfo> {
+    let line_start = src[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = src[offset..].find('\n').map_or(src.len(), |i| offset + i);
+    let marker_offset = offset
+        + src[offset..line_end]
+            .find(|ch: char| ch != ' ' && ch != '\t')
+            .unwrap_or(line_end - offset);
+    let rest = &src[marker_offset..line_end];
+    let (marker, marker_len) = match rest.chars().next() {
+        Some(ch @ ('-' | '*' | '+')) => (Marker::Bullet(ch), 1),
+        Some(ch) if ch.is_ascii_digit() => {
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            let delimiter = rest[digits..].chars().next()?;
+            if !matches!(delimiter, '.' | ')') || digits > 9 {
+                return None;
+            }
+            (
+                Marker::Number(rest[..digits].parse().ok()?, delimiter),
+                digits + 1,
+            )
+        }
+        _ => return None,
+    };
+    let after = &rest[marker_len..];
+    if !after.is_empty() && !after.starts_with([' ', '\t']) {
+        return None;
+    }
+    let spaces = after.chars().take_while(|ch| *ch == ' ').count();
+    // Five or more spaces start indented code, so the text is one space in.
+    let spaces = if after.trim().is_empty() || spaces > 4 || spaces == 0 {
+        1.min(after.len())
+    } else {
+        spaces
+    };
+    let content = &after[spaces..];
+    let checkbox = ["[ ]", "[x]", "[X]"]
+        .iter()
+        .position(|box_text| {
+            content.starts_with(box_text) && content[3..].chars().next().is_none_or(|ch| ch == ' ')
+        })
+        .map(|position| position > 0);
+    let mut text_offset = marker_offset + marker_len + spaces;
+    if checkbox.is_some() {
+        text_offset += 3;
+        text_offset += src[text_offset..line_end].len()
+            - src[text_offset..line_end].trim_start_matches(' ').len();
+    }
+    Some(ItemInfo {
+        marker,
+        indent: columns(&src[line_start..marker_offset]),
+        marker_width: marker_len + spaces,
+        checkbox,
+        inline_text: true,
+        marker_offset,
+        text_offset,
+    })
+}
+
+/// Display columns of leading whitespace, with tab stops every 4.
+fn columns(text: &str) -> usize {
+    text.chars().fold(0, |column, ch| match ch {
+        '\t' => column + 4 - column % 4,
+        _ => column + 1,
+    })
+}
+
+/// The byte offset where an item's text starts, after its marker and box.
+pub(crate) fn item_text_start(src: &str, item_start: usize) -> usize {
+    item_info(src, item_start).map_or(item_start, |info| info.text_offset)
+}
+
+/// Render markdown to HTML with whitespace collapsed, for comparing a file
+/// before and after rewrapping.
+pub(crate) fn normalized_html(src: &str) -> String {
+    let mut html = String::new();
+    pulldown_cmark::html::push_html(&mut html, Parser::new_ext(src, options()));
+    normalize(&html)
+}

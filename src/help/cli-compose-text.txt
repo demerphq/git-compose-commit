@@ -1,6 +1,7 @@
 cli-compose-text - build formatted text without invoking Git
 
 Usage: cli-compose-text [MESSAGE OPTIONS] [--output FILE | --stdout]
+       cli-compose-text edit|check|reflow FILE ...
 
 Writes the composed text to standard output by default. --output FILE writes
 to a file instead; --stdout makes the default explicit. Git options and paths
@@ -18,6 +19,9 @@ wrapper), or git-compose-commit --help for the complete guide.
 Only cli-compose-text accepts --format=plain|markdown|pod, --heading
 LEVEL:TEXT, --code TEXT, --code-file PATH, --code-lang LANG and
 --wrap-width 0 (no wrapping). See --help=formats.
+
+The edit, check and reflow commands change markdown and POD files in place,
+touching only the lines they select. See --help=documents.
 
 Agent skills: --agent-usage-list-skills and --agent-usage-show-skill=NAME
 Add --agent-usage-output-dir=DIR to synchronize NAME or ALL in DIR.

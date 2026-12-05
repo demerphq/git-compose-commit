@@ -1,0 +1,1204 @@
+//! The edit, check and reflow subcommands of cli-compose-text.
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use super::{
+    apply, editorconfig, markdown, unified_diff, whole_lines, Doc, DocFormat, Kind, Marker, Splice,
+};
+use crate::Charset;
+use crate::{
+    display_width, format_list_at, format_message, format_pod_list, hang_wrap,
+    is_dynamic_footer_option, load_user_config, parse_args, parse_format, Format, ListEntry,
+    ListKind, ListLayout, RenderCtx, Section, Tool, COMPOSE_VALUE_OPTIONS, WRAP_WIDTH,
+};
+
+/// podcheck's limit for verbatim lines, including the indent from =over.
+const POD_VERBATIM_LIMIT: usize = 78;
+/// podcheck's base indent for verbatim text.
+const POD_BASE_INDENT: usize = 4;
+
+pub(crate) const SUBCOMMANDS: &[&str] = &["edit", "check", "reflow"];
+
+pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> {
+    if args.len() == 1 && matches!(args[0].to_str(), Some("-h" | "--help")) {
+        println!("{}", subcommand_help(command));
+        return Ok(ExitCode::SUCCESS);
+    }
+    match command {
+        "edit" => edit(args),
+        "check" => check(args),
+        "reflow" => reflow(args),
+        _ => unreachable!(),
+    }
+}
+
+fn subcommand_help(_command: &str) -> String {
+    include_str!("../help/documents.txt").trim_end().to_owned()
+}
+
+/// A file read for editing, with line endings normalized to "\n".
+struct Loaded {
+    path: PathBuf,
+    name: String,
+    src: String,
+    crlf: bool,
+    added_newline: bool,
+    format: DocFormat,
+    embedded_pod: bool,
+}
+
+impl Loaded {
+    fn read(name: &str, format: Option<Format>) -> Result<Self, String> {
+        let path = PathBuf::from(name);
+        let bytes = fs::read(&path).map_err(|error| format!("could not read {name}: {error}"))?;
+        let mut src = String::from_utf8(bytes).map_err(|_| format!("{name} is not valid UTF-8"))?;
+        let crlf = src.contains("\r\n");
+        if crlf {
+            if src.matches('\n').count() != src.matches("\r\n").count() {
+                return Err(format!("{name} mixes CRLF and LF line endings"));
+            }
+            src = src.replace("\r\n", "\n");
+        }
+        let added_newline = !src.is_empty() && !src.ends_with('\n');
+        if added_newline {
+            src.push('\n');
+        }
+        let extension = path
+            .extension()
+            .and_then(OsStr::to_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let perl_source = matches!(extension.as_str(), "pm" | "pl" | "t" | "pmc");
+        let format = match format {
+            Some(Format::Markdown) => DocFormat::Markdown,
+            Some(Format::Pod) => DocFormat::Pod,
+            Some(Format::Plain) => {
+                return Err("documents must be markdown or pod; plain text has no structure".into())
+            }
+            None => match extension.as_str() {
+                "md" | "markdown" | "mdown" | "mkd" => DocFormat::Markdown,
+                "pod" => DocFormat::Pod,
+                _ if perl_source => DocFormat::Pod,
+                _ => {
+                    return Err(format!(
+                        "cannot tell the format of {name}; pass --format markdown or --format pod"
+                    ))
+                }
+            },
+        };
+        Ok(Self {
+            path,
+            name: name.to_owned(),
+            src,
+            crlf,
+            added_newline,
+            format,
+            embedded_pod: perl_source,
+        })
+    }
+
+    fn doc(&self) -> Doc {
+        Doc::parse(self.format, self.src.clone(), self.embedded_pod)
+    }
+
+    /// Restore the file's own line endings and final newline.
+    fn restore(&self, text: &str) -> String {
+        let mut text = text.to_owned();
+        if self.added_newline && text.ends_with('\n') {
+            text.pop();
+        }
+        if self.crlf {
+            text = text.replace('\n', "\r\n");
+        }
+        text
+    }
+
+    /// Write through symlinks via a temporary file renamed into place.
+    fn write(&self, text: &str) -> Result<(), String> {
+        let target = fs::canonicalize(&self.path)
+            .map_err(|error| format!("could not resolve {}: {error}", self.name))?;
+        let permissions = fs::metadata(&target)
+            .map_err(|error| format!("could not stat {}: {error}", self.name))?
+            .permissions();
+        let file_name = target
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let temp = target.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+        let result = fs::write(&temp, self.restore(text))
+            .and_then(|()| fs::set_permissions(&temp, permissions))
+            .and_then(|()| fs::rename(&temp, &target));
+        if let Err(error) = result {
+            let _ = fs::remove_file(&temp);
+            return Err(format!("could not write {}: {error}", self.name));
+        }
+        Ok(())
+    }
+}
+
+/// The margin for a file: --wrap-width, then .editorconfig, then the user
+/// configuration, then the default. None means wrapping is off.
+fn resolve_width(explicit: Option<usize>, path: &Path) -> Result<Option<usize>, String> {
+    if let Some(width) = explicit {
+        return Ok((width != 0).then_some(width));
+    }
+    if let Some(setting) = editorconfig::max_line_length(path) {
+        return Ok(setting);
+    }
+    Ok(Some(load_user_config()?.wrap_width.unwrap_or(WRAP_WIDTH)))
+}
+
+fn parse_width(value: &str) -> Result<usize, String> {
+    let width = value
+        .parse::<usize>()
+        .map_err(|_| "--wrap-width must be 0 or an integer from 20 to 256".to_owned())?;
+    if width != 0 && !(20..=256).contains(&width) {
+        return Err("--wrap-width must be 0 or an integer from 20 to 256".into());
+    }
+    Ok(width)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Show,
+    Replace,
+    Before,
+    After,
+    Append,
+    Delete,
+    Reflow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Output {
+    InPlace,
+    Stdout,
+    Diff,
+}
+
+/// Options shared by the three subcommands.
+#[derive(Default)]
+struct Common {
+    format: Option<Format>,
+    width: Option<usize>,
+    output: Option<Output>,
+}
+
+impl Common {
+    /// Consume `arg` if it is a shared option, reading its value from
+    /// `args` when needed.
+    fn take(
+        &mut self,
+        arg: &str,
+        args: &mut std::slice::Iter<'_, OsString>,
+        allow_output: bool,
+    ) -> Result<bool, String> {
+        let mut value = |name: &str| -> Result<Option<String>, String> {
+            if arg == name {
+                let value = args
+                    .next()
+                    .ok_or_else(|| format!("{name} requires a value"))?;
+                return Ok(Some(text(value, name)?));
+            }
+            Ok(arg
+                .strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix('='))
+                .map(str::to_owned))
+        };
+        if let Some(format) = value("--format")? {
+            if self.format.is_some() {
+                return Err("--format may only be specified once".into());
+            }
+            self.format = Some(parse_format(&format).ok_or("--format must be markdown or pod")?);
+            return Ok(true);
+        }
+        if let Some(width) = value("--wrap-width")? {
+            if self.width.is_some() {
+                return Err("--wrap-width may only be specified once".into());
+            }
+            self.width = Some(parse_width(&width)?);
+            return Ok(true);
+        }
+        let output = match arg {
+            "--stdout" => Output::Stdout,
+            "--diff" => Output::Diff,
+            _ => return Ok(false),
+        };
+        if !allow_output {
+            return Err(format!("{arg} is not used by this command"));
+        }
+        if self.output.replace(output).is_some() {
+            return Err("--stdout and --diff may only be specified once".into());
+        }
+        Ok(true)
+    }
+
+    /// Write, print or diff the result of a set of splices.
+    fn finish(&self, loaded: &Loaded, splices: &[Splice]) -> Result<(), String> {
+        let output = self.output.unwrap_or(Output::InPlace);
+        match output {
+            Output::Diff => {
+                if !splices.is_empty() {
+                    print(&loaded.restore(&unified_diff(&loaded.name, &loaded.src, splices)))?;
+                }
+            }
+            Output::Stdout => print(&loaded.restore(&apply(&loaded.src, splices)))?,
+            Output::InPlace => {
+                if !splices.is_empty() {
+                    loaded.write(&apply(&loaded.src, splices))?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn text(value: &OsString, name: &str) -> Result<String, String> {
+    value
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{name} value must be valid UTF-8"))
+}
+
+fn print(text: &str) -> Result<(), String> {
+    io::stdout()
+        .write_all(text.as_bytes())
+        .map_err(|error| format!("could not write standard output: {error}"))
+}
+
+fn takes_compose_value(arg: &OsStr) -> bool {
+    COMPOSE_VALUE_OPTIONS
+        .iter()
+        .any(|name| arg == OsStr::new(name))
+        || is_dynamic_footer_option(arg)
+        || arg == OsStr::new("--rand-seed")
+        || arg == OsStr::new("--compose-rand-seed")
+}
+
+fn edit(args: &[OsString]) -> Result<ExitCode, String> {
+    let mut common = Common::default();
+    let mut file = None;
+    let mut selector = None;
+    let mut action = None;
+    let mut subtree = false;
+    let mut compose_args = Vec::new();
+    let mut iter = args.iter();
+    while let Some(raw) = iter.next() {
+        let arg = text(raw, "argument")?;
+        // --format and --wrap-width describe the file, so they are read
+        // here before the compose options that share their names.
+        if common.take(&arg, &mut iter, true)? {
+            continue;
+        }
+        if takes_compose_value(raw) {
+            compose_args.push(raw.clone());
+            if let Some(value) = iter.next() {
+                compose_args.push(value.clone());
+            }
+            continue;
+        }
+        let chosen = match arg.as_str() {
+            "--show" => Some(Action::Show),
+            "--replace" => Some(Action::Replace),
+            "--before" => Some(Action::Before),
+            "--after" => Some(Action::After),
+            "--append" => Some(Action::Append),
+            "--delete" => Some(Action::Delete),
+            "--reflow" => Some(Action::Reflow),
+            _ => None,
+        };
+        if let Some(chosen) = chosen {
+            if action.replace(chosen).is_some() {
+                return Err("choose one of --show, --replace, --before, --after, --append, --delete or --reflow".into());
+            }
+            continue;
+        }
+        if arg == "--subtree" {
+            subtree = true;
+        } else if arg == "--at" {
+            let value = iter.next().ok_or("--at requires a selector")?;
+            selector = Some(text(value, "--at")?);
+        } else if let Some(value) = arg.strip_prefix("--at=") {
+            selector = Some(value.to_owned());
+        } else if !arg.starts_with('-') && file.is_none() {
+            file = Some(arg);
+        } else {
+            compose_args.push(raw.clone());
+        }
+    }
+    let file = file.ok_or("edit requires a FILE")?;
+    let selector = selector.ok_or("edit requires --at SELECTOR")?;
+    let action = action.ok_or(
+        "edit requires an action: --show, --replace, --before, --after, --append, --delete or --reflow",
+    )?;
+    let takes_content = matches!(
+        action,
+        Action::Replace | Action::Before | Action::After | Action::Append
+    );
+    if takes_content && compose_args.is_empty() {
+        return Err("this action needs content, such as --text or --list-item".into());
+    }
+    if !takes_content && !compose_args.is_empty() {
+        return Err(format!(
+            "unexpected argument '{}' for this action",
+            compose_args[0].to_string_lossy()
+        ));
+    }
+    if subtree && !matches!(action, Action::Replace) {
+        return Err("--subtree only applies to --replace".into());
+    }
+    if action == Action::Show && common.output.is_some() {
+        return Err("--show always prints to standard output".into());
+    }
+    let loaded = Loaded::read(&file, common.format)?;
+    let doc = loaded.doc();
+    let target = doc.resolve(&selector)?;
+    let width = resolve_width(common.width, &loaded.path)?;
+    let parsed = if takes_content {
+        Some(content(compose_args)?)
+    } else {
+        None
+    };
+    let bullet = match &parsed {
+        Some(parsed) => parsed.bullet,
+        None => load_user_config()?.bullet_char,
+    };
+    let charset = parsed
+        .as_ref()
+        .map_or(Charset::Ascii, |parsed| parsed.charset);
+    let ctx = render_ctx(&doc, width, charset, bullet);
+    let splices = match action {
+        Action::Show => {
+            let range = doc.blocks[target].range.clone();
+            print(&loaded.restore(&doc.src[range]))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Action::Delete => vec![delete(&doc, target)],
+        Action::Reflow => reflow_splices(&doc, &doc.prose_within(target), &ctx)?,
+        _ => {
+            let sections = parsed.expect("content was parsed").sections;
+            plan(&doc, target, action, subtree, sections, &ctx)?
+        }
+    };
+    common.finish(&loaded, &splices)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Render settings for content written into `doc`.
+pub(super) fn render_ctx(
+    doc: &Doc,
+    width: Option<usize>,
+    charset: Charset,
+    bullet: Option<char>,
+) -> RenderCtx {
+    RenderCtx {
+        width: width.unwrap_or(WRAP_WIDTH),
+        nowrap: width.is_none(),
+        charset,
+        format: match doc.format {
+            DocFormat::Markdown => Format::Markdown,
+            DocFormat::Pod => Format::Pod,
+        },
+        tool: Tool::Text,
+        bullet,
+    }
+}
+
+/// Parse compose options into sections that may be spliced into a file.
+fn content(compose_args: Vec<OsString>) -> Result<crate::ParsedArgs, String> {
+    let config = load_user_config()?;
+    let parsed = parse_args(compose_args, &config, Tool::Text)?;
+    if let Some(arg) = parsed.git_args.first() {
+        return Err(format!("unexpected argument '{}'", arg.to_string_lossy()));
+    }
+    if parsed.subject.is_some() {
+        return Err(
+            "--subject is not used when editing a document; use --heading or --text".into(),
+        );
+    }
+    if !parsed.footers.is_empty() {
+        return Err("footers are not supported when editing a document".into());
+    }
+    Ok(parsed)
+}
+
+fn render_blocks(sections: Vec<Section>, ctx: &RenderCtx, indent: &str) -> Result<String, String> {
+    let rendered = format_message(None, sections, BTreeMap::new(), ctx)?;
+    if indent.is_empty() {
+        return Ok(rendered);
+    }
+    Ok(rendered
+        .split_inclusive('\n')
+        .map(|line| {
+            if line.trim().is_empty() {
+                line.to_owned()
+            } else {
+                format!("{indent}{line}")
+            }
+        })
+        .collect())
+}
+
+fn leading_whitespace(doc: &Doc, index: usize) -> String {
+    let start = doc.blocks[index].range.start;
+    doc.src[start..]
+        .chars()
+        .take_while(|ch| *ch == ' ' || *ch == '\t')
+        .collect()
+}
+
+/// Turn content sections into list entries shaped like the target list.
+fn item_entries(
+    sections: Vec<Section>,
+    marker: Marker,
+    checkbox: Option<bool>,
+) -> Result<Vec<ListEntry>, String> {
+    let mut entries = Vec::new();
+    for section in sections {
+        match section {
+            Section::Text(text) => entries.push(ListEntry {
+                kind: ListKind::Bullets,
+                depth: 0,
+                text,
+            }),
+            Section::List(items) => entries.extend(items),
+            _ => {
+                return Err(
+                    "list items take --text, --list-item or --checklist-item content".into(),
+                )
+            }
+        }
+    }
+    if entries.first().is_none_or(|entry| entry.depth != 0) {
+        return Err("list item content must start with a top-level item".into());
+    }
+    for entry in entries.iter_mut().filter(|entry| entry.depth == 0) {
+        entry.kind = match entry.kind {
+            ListKind::Check(done) => ListKind::Check(done),
+            _ if checkbox.is_some() => ListKind::Check(false),
+            _ => match marker {
+                Marker::Number(..) => ListKind::Numbered,
+                _ => ListKind::Bullets,
+            },
+        };
+    }
+    Ok(entries)
+}
+
+/// Split entries into groups, each a top-level item and its nested items.
+fn groups(entries: &[ListEntry]) -> Vec<&[ListEntry]> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    for index in 1..=entries.len() {
+        if index == entries.len() || entries[index].depth == 0 {
+            found.push(&entries[start..index]);
+            start = index;
+        }
+    }
+    found
+}
+
+/// Render new items as siblings of an existing item.
+fn sibling_items(
+    doc: &Doc,
+    like: usize,
+    entries: &[ListEntry],
+    first_number: usize,
+    ctx: &RenderCtx,
+    loose: bool,
+) -> String {
+    let info = doc.blocks[like].item.clone().expect("an item");
+    let mut rendered = Vec::new();
+    for (offset, group) in groups(entries).into_iter().enumerate() {
+        let number = first_number + offset;
+        rendered.push(match doc.format {
+            DocFormat::Markdown => {
+                let layout = ListLayout {
+                    indent: " ".repeat(info.indent),
+                    bullet: match info.marker {
+                        Marker::Bullet(ch) => Some(ch),
+                        _ => None,
+                    },
+                    start: Some(number),
+                    delimiter: match info.marker {
+                        Marker::Number(_, delimiter) => Some(delimiter),
+                        _ => None,
+                    },
+                };
+                format_list_at(group, ctx, &layout)
+            }
+            DocFormat::Pod => pod_item(info.marker, number, group, ctx),
+        });
+    }
+    let separator = if loose || doc.format == DocFormat::Pod {
+        "\n\n"
+    } else {
+        "\n"
+    };
+    rendered.join(separator)
+}
+
+fn pod_item(marker: Marker, number: usize, group: &[ListEntry], ctx: &RenderCtx) -> String {
+    let entry = &group[0];
+    let text = match entry.kind {
+        ListKind::Check(done) => format!("[{}] {}", if done { "x" } else { " " }, entry.text),
+        _ => entry.text.clone(),
+    };
+    let mut parts = match marker {
+        Marker::Definition => vec![format!("=item {}", super::normalize(&text))],
+        Marker::Bullet(_) => vec!["=item *".to_owned(), ctx.wrap(&text, ctx.width)],
+        Marker::Number(_, '.') => vec![format!("=item {number}."), ctx.wrap(&text, ctx.width)],
+        Marker::Number(..) => vec![format!("=item {number}"), ctx.wrap(&text, ctx.width)],
+    };
+    if group.len() > 1 {
+        let nested: Vec<ListEntry> = group[1..]
+            .iter()
+            .map(|entry| ListEntry {
+                depth: entry.depth - 1,
+                ..entry.clone()
+            })
+            .collect();
+        parts.push(format_pod_list(&nested, ctx));
+    }
+    parts.join("\n\n")
+}
+
+/// The indent of an item's wrapped lines: what the file already uses, or
+/// the item's content column.
+fn continuation_indent(doc: &Doc, item: usize) -> usize {
+    let block = &doc.blocks[item];
+    if let Some(second) = doc.src[block.own.clone()].lines().nth(1) {
+        let indent = second.len() - second.trim_start_matches(' ').len();
+        if indent > 0 {
+            return indent;
+        }
+    }
+    let info = block.item.as_ref().expect("an item");
+    info.indent + info.marker_width
+}
+
+fn item_number(doc: &Doc, index: usize) -> usize {
+    match doc.blocks[index].item.as_ref().map(|info| info.marker) {
+        Some(Marker::Number(number, _)) => number,
+        _ => 1,
+    }
+}
+
+/// The list holding `item`, found by searching the block tree.
+fn parent_of(doc: &Doc, child: usize) -> Option<usize> {
+    doc.all_blocks()
+        .into_iter()
+        .find(|&index| doc.blocks[index].children.contains(&child))
+}
+
+fn is_loose(doc: &Doc, item: usize) -> bool {
+    parent_of(doc, item).is_some_and(|list| doc.blocks[list].loose)
+}
+
+fn insert(at: usize, text: String) -> Splice {
+    Splice {
+        range: at..at,
+        text,
+    }
+}
+
+/// Insert blank-line-separated blocks before or after a block.
+fn blocks_beside(doc: &Doc, target: usize, rendered: String, before: bool) -> Splice {
+    let block = &doc.blocks[target];
+    if before {
+        insert(block.range.start, format!("{rendered}\n"))
+    } else {
+        insert(block.range.end, format!("\n{rendered}"))
+    }
+}
+
+fn plan(
+    doc: &Doc,
+    target: usize,
+    action: Action,
+    subtree: bool,
+    sections: Vec<Section>,
+    ctx: &RenderCtx,
+) -> Result<Vec<Splice>, String> {
+    let block = &doc.blocks[target];
+    let indent = match doc.format {
+        DocFormat::Markdown => leading_whitespace(doc, target),
+        DocFormat::Pod => String::new(),
+    };
+    Ok(match (block.kind, action) {
+        (Kind::Item, Action::Replace) if !subtree => {
+            vec![replace_item_text(doc, target, sections, ctx)?]
+        }
+        (Kind::Item, Action::Replace) => {
+            let info = block.item.clone().expect("an item");
+            let entries = item_entries(sections, info.marker, info.checkbox)?;
+            let rendered = sibling_items(
+                doc,
+                target,
+                &entries,
+                item_number(doc, target),
+                ctx,
+                is_loose(doc, target),
+            );
+            vec![Splice {
+                range: block.range.clone(),
+                text: format!("{rendered}\n"),
+            }]
+        }
+        (Kind::Item, Action::Before | Action::After) => {
+            let info = block.item.clone().expect("an item");
+            let entries = item_entries(sections, info.marker, info.checkbox)?;
+            let number = item_number(doc, target) + usize::from(action == Action::After);
+            let loose = is_loose(doc, target);
+            let rendered = sibling_items(doc, target, &entries, number, ctx, loose);
+            let gap = if loose || doc.format == DocFormat::Pod {
+                "\n"
+            } else {
+                ""
+            };
+            vec![if action == Action::Before {
+                insert(block.range.start, format!("{rendered}\n{gap}"))
+            } else {
+                insert(block.range.end, format!("{gap}{rendered}\n"))
+            }]
+        }
+        (Kind::Item, Action::Append) => vec![append_child_items(doc, target, sections, ctx)?],
+        (Kind::List, Action::Append) => {
+            let last = *block.children.last().ok_or("the list has no items")?;
+            plan(doc, last, Action::After, false, sections, ctx)?
+        }
+        (Kind::List, Action::Replace) => {
+            let first = *block.children.first().ok_or("the list has no items")?;
+            let info = doc.blocks[first].item.clone().expect("an item");
+            let entries = item_entries(sections, info.marker, info.checkbox)?;
+            let rendered = sibling_items(
+                doc,
+                first,
+                &entries,
+                item_number(doc, first),
+                ctx,
+                block.loose,
+            );
+            vec![Splice {
+                range: block.range.clone(),
+                text: format!("{rendered}\n"),
+            }]
+        }
+        (Kind::Heading(level), Action::Replace) if !subtree => {
+            let title = match sections.as_slice() {
+                [Section::Heading(_, text)] | [Section::Text(text)] => text.clone(),
+                _ => return Err("--replace on a heading takes one --heading or --text; use --subtree to replace the whole section".into()),
+            };
+            let level = match sections.first() {
+                Some(Section::Heading(new_level, _)) => *new_level,
+                _ => level,
+            };
+            let line = match doc.format {
+                DocFormat::Markdown => {
+                    format!("{} {}", "#".repeat(level), super::normalize(&title))
+                }
+                DocFormat::Pod => format!("=head{level} {}", super::normalize(&title)),
+            };
+            vec![Splice {
+                range: block.own.clone(),
+                text: format!("{line}\n"),
+            }]
+        }
+        (Kind::Heading(_), Action::Append) => {
+            let rendered = render_blocks(sections, ctx, "")?;
+            let last_own = block
+                .children
+                .iter()
+                .copied()
+                .take_while(|&child| !matches!(doc.blocks[child].kind, Kind::Heading(_)))
+                .last();
+            let end = match last_own {
+                Some(child) => doc.blocks[child].range.end,
+                None => block.own.end,
+            };
+            vec![insert(end, format!("\n{rendered}"))]
+        }
+        (Kind::Para, Action::Append) => {
+            return Err(
+                "--append needs a heading, list or item; use --after to add a paragraph".into(),
+            )
+        }
+        (_, Action::Replace) => {
+            let rendered = render_blocks(sections, ctx, &indent)?;
+            vec![Splice {
+                range: block.range.clone(),
+                text: rendered,
+            }]
+        }
+        (_, Action::Before | Action::After) => {
+            let rendered = render_blocks(sections, ctx, &indent)?;
+            vec![blocks_beside(
+                doc,
+                target,
+                rendered,
+                action == Action::Before,
+            )]
+        }
+        _ => {
+            return Err(format!(
+                "cannot apply this action to a {}",
+                block.kind.name()
+            ))
+        }
+    })
+}
+
+fn replace_item_text(
+    doc: &Doc,
+    target: usize,
+    sections: Vec<Section>,
+    ctx: &RenderCtx,
+) -> Result<Splice, String> {
+    let block = &doc.blocks[target];
+    let info = block.item.clone().expect("an item");
+    let entries = item_entries(sections, info.marker, info.checkbox)?;
+    if entries.len() != 1 {
+        return Err("--replace changes one item's text; use --subtree to replace the item with nested items".into());
+    }
+    let (text, checkbox) = match entries[0].kind {
+        ListKind::Check(done) => (entries[0].text.clone(), Some(done)),
+        _ => (entries[0].text.clone(), info.checkbox),
+    };
+    match doc.format {
+        DocFormat::Markdown => {
+            let line_start = block.range.start;
+            let marker_end = (info.marker_offset + info.marker_width).min(doc.src.len());
+            let mut prefix = doc.src[line_start..marker_end].to_owned();
+            if prefix.ends_with('\n') {
+                prefix.pop();
+            }
+            if !prefix.ends_with(' ') {
+                prefix.push(' ');
+            }
+            if let Some(done) = checkbox {
+                prefix.push_str(if done { "[x] " } else { "[ ] " });
+            }
+            let continuation = continuation_indent(doc, target);
+            Ok(Splice {
+                range: block.own.clone(),
+                text: format!("{}\n", hang_wrap(ctx, &prefix, continuation, &text)),
+            })
+        }
+        DocFormat::Pod => {
+            let text = match checkbox {
+                Some(done) if matches!(entries[0].kind, ListKind::Check(_)) => {
+                    format!("[{}] {text}", if done { "x" } else { " " })
+                }
+                _ => text,
+            };
+            if info.inline_text {
+                let label = match info.marker {
+                    Marker::Bullet(_) => "* ".to_owned(),
+                    Marker::Number(number, '.') => format!("{number}. "),
+                    Marker::Number(number, _) => format!("{number} "),
+                    Marker::Definition => String::new(),
+                };
+                return Ok(Splice {
+                    range: block.own.clone(),
+                    text: format!("=item {label}{}\n", super::normalize(&text)),
+                });
+            }
+            let wrapped = ctx.wrap(&text, ctx.width);
+            if block.own.is_empty() {
+                // "=item *" with no paragraph yet: add one after the command.
+                let command_end =
+                    whole_lines(&doc.src, block.range.start..block.range.start + 1).end;
+                return Ok(insert(command_end, format!("\n{wrapped}\n")));
+            }
+            Ok(Splice {
+                range: block.own.clone(),
+                text: format!("{wrapped}\n"),
+            })
+        }
+    }
+}
+
+fn append_child_items(
+    doc: &Doc,
+    target: usize,
+    sections: Vec<Section>,
+    ctx: &RenderCtx,
+) -> Result<Splice, String> {
+    let block = &doc.blocks[target];
+    if let Some(&list) = block
+        .children
+        .iter()
+        .find(|&&child| doc.blocks[child].kind == Kind::List)
+    {
+        let last = *doc.blocks[list]
+            .children
+            .last()
+            .ok_or("the nested list has no items")?;
+        return Ok(plan(doc, last, Action::After, false, sections, ctx)?.remove(0));
+    }
+    let info = block.item.clone().expect("an item");
+    let mut entries = Vec::new();
+    for section in sections {
+        match section {
+            Section::Text(text) => entries.push(ListEntry {
+                kind: ListKind::Bullets,
+                depth: 0,
+                text,
+            }),
+            Section::List(items) => entries.extend(items),
+            _ => {
+                return Err(
+                    "nested items take --text, --list-item or --checklist-item content".into(),
+                )
+            }
+        }
+    }
+    let loose = is_loose(doc, target);
+    match doc.format {
+        DocFormat::Markdown => {
+            let layout = ListLayout {
+                indent: " ".repeat(info.indent + info.marker_width),
+                ..ListLayout::default()
+            };
+            let rendered = format_list_at(&entries, ctx, &layout);
+            let gap = if loose { "\n" } else { "" };
+            Ok(insert(block.range.end, format!("{gap}{rendered}\n")))
+        }
+        DocFormat::Pod => Ok(insert(
+            block.range.end,
+            format!("\n{}\n", format_pod_list(&entries, ctx)),
+        )),
+    }
+}
+
+fn delete(doc: &Doc, target: usize) -> Splice {
+    let range = doc.blocks[target].range.clone();
+    let src = &doc.src;
+    let (mut start, mut end) = (range.start, range.end);
+    // Remove one separating blank line so the gap does not double up.
+    if src[end..].starts_with('\n') && (start == 0 || src[..start].ends_with("\n\n")) {
+        end += 1;
+    } else if end == src.len() && src[..start].ends_with("\n\n") {
+        start -= 1;
+    }
+    Splice {
+        range: start..end,
+        text: String::new(),
+    }
+}
+
+impl Doc {
+    /// Prose blocks inside `target`, including the target itself.
+    fn prose_within(&self, target: usize) -> Vec<usize> {
+        let range = self.blocks[target].range.clone();
+        self.prose_blocks()
+            .into_iter()
+            .filter(|&index| {
+                let own = &self.blocks[index].own;
+                own.start >= range.start && own.end <= range.end
+            })
+            .collect()
+    }
+}
+
+/// Does a markdown line end with a hard line break?
+fn hard_break(line: &str) -> bool {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    line.ends_with("  ") || line.ends_with('\\')
+}
+
+/// Rewrap prose blocks. Markdown changes that would render differently
+/// are dropped and reported.
+pub(super) fn reflow_splices(
+    doc: &Doc,
+    targets: &[usize],
+    ctx: &RenderCtx,
+) -> Result<Vec<Splice>, String> {
+    let splices = reflow_candidates(doc, targets, ctx);
+    if doc.format != DocFormat::Markdown || splices.is_empty() {
+        return Ok(splices);
+    }
+    let before = markdown::normalized_html(&doc.src);
+    if markdown::normalized_html(&apply(&doc.src, &splices)) == before {
+        return Ok(splices);
+    }
+    // Something would render differently: find which rewraps are at fault.
+    let mut kept = Vec::new();
+    for splice in splices {
+        if markdown::normalized_html(&apply(&doc.src, std::slice::from_ref(&splice))) == before {
+            kept.push(splice);
+        } else {
+            eprintln!(
+                "cli-compose-text: left line {} alone: rewrapping it would change how it renders",
+                doc.line_of(splice.range.start)
+            );
+        }
+    }
+    Ok(kept)
+}
+
+/// Rewrap prose blocks without checking the result.
+pub(super) fn reflow_candidates(doc: &Doc, targets: &[usize], ctx: &RenderCtx) -> Vec<Splice> {
+    let mut splices = Vec::new();
+    for &index in targets {
+        let block = &doc.blocks[index];
+        let own = block.own.clone();
+        let source = &doc.src[own.clone()];
+        let lines: Vec<&str> = source.split_inclusive('\n').collect();
+        if doc.format == DocFormat::Markdown
+            && lines[..lines.len().saturating_sub(1)]
+                .iter()
+                .any(|line| hard_break(line))
+        {
+            continue;
+        }
+        let rendered = match (doc.format, block.kind) {
+            (DocFormat::Markdown, Kind::Item) => {
+                let text_start = markdown::item_text_start(&doc.src, block.range.start);
+                let prefix = &doc.src[own.start..text_start];
+                if prefix.contains('\n') {
+                    continue;
+                }
+                let continuation = continuation_indent(doc, index);
+                format!(
+                    "{}\n",
+                    hang_wrap(ctx, prefix, continuation, &doc.src[text_start..own.end])
+                )
+            }
+            (DocFormat::Markdown, _) => {
+                let indent = leading_whitespace(doc, index);
+                let wrapped = ctx.wrap(source, ctx.width.saturating_sub(display_width(&indent)));
+                wrapped
+                    .lines()
+                    .map(|line| format!("{indent}{line}\n"))
+                    .collect()
+            }
+            (DocFormat::Pod, _) => format!("{}\n", ctx.wrap(source, ctx.width)),
+        };
+        // pulldown-cmark's offsets can overlap around unusual indentation;
+        // never rewrite the same bytes twice.
+        if splices
+            .last()
+            .is_some_and(|last: &Splice| last.range.end > own.start)
+        {
+            continue;
+        }
+        if rendered != source {
+            splices.push(Splice {
+                range: own,
+                text: rendered,
+            });
+        }
+    }
+    splices
+}
+
+fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
+    let mut common = Common::default();
+    let mut file = None;
+    let mut selector = None;
+    let mut lines: Option<Vec<(usize, usize)>> = None;
+    let mut all = false;
+    let mut iter = args.iter();
+    while let Some(raw) = iter.next() {
+        let arg = text(raw, "argument")?;
+        if common.take(&arg, &mut iter, true)? {
+            continue;
+        }
+        if arg == "--all" {
+            all = true;
+        } else if arg == "--at" || arg.starts_with("--at=") {
+            selector = Some(match arg.strip_prefix("--at=") {
+                Some(value) => value.to_owned(),
+                None => text(iter.next().ok_or("--at requires a selector")?, "--at")?,
+            });
+        } else if arg == "--lines" || arg.starts_with("--lines=") {
+            let value = match arg.strip_prefix("--lines=") {
+                Some(value) => value.to_owned(),
+                None => text(iter.next().ok_or("--lines requires A-B")?, "--lines")?,
+            };
+            lines = Some(parse_line_ranges(&value)?);
+        } else if !arg.starts_with('-') && file.is_none() {
+            file = Some(arg);
+        } else {
+            return Err(format!("unknown reflow option '{arg}'"));
+        }
+    }
+    let file = file.ok_or("reflow requires a FILE")?;
+    let chosen = usize::from(all) + usize::from(selector.is_some()) + usize::from(lines.is_some());
+    if chosen != 1 {
+        return Err("reflow requires exactly one of --all, --lines A-B or --at SELECTOR".into());
+    }
+    let loaded = Loaded::read(&file, common.format)?;
+    let doc = loaded.doc();
+    let width = resolve_width(common.width, &loaded.path)?;
+    let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
+    let targets = if let Some(selector) = selector {
+        doc.prose_within(doc.resolve(&selector)?)
+    } else if let Some(ranges) = lines {
+        doc.prose_blocks()
+            .into_iter()
+            .filter(|&index| {
+                let own = &doc.blocks[index].own;
+                let first = doc.line_of(own.start);
+                let last = doc.line_of(own.end.saturating_sub(1).max(own.start));
+                ranges.iter().any(|&(a, b)| first <= b && last >= a)
+            })
+            .collect()
+    } else {
+        doc.prose_blocks()
+    };
+    let splices = reflow_splices(&doc, &targets, &ctx)?;
+    common.finish(&loaded, &splices)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn parse_line_ranges(value: &str) -> Result<Vec<(usize, usize)>, String> {
+    value
+        .split(',')
+        .map(|part| {
+            let (a, b) = part.split_once('-').unwrap_or((part, part));
+            let a = a.trim().parse::<usize>();
+            let b = b.trim().parse::<usize>();
+            match (a, b) {
+                (Ok(a), Ok(b)) if a >= 1 && a <= b => Ok((a, b)),
+                _ => Err(format!(
+                    "--lines expects A-B ranges such as 10-20, not '{part}'"
+                )),
+            }
+        })
+        .collect()
+}
+
+fn check(args: &[OsString]) -> Result<ExitCode, String> {
+    let mut common = Common::default();
+    let mut files = Vec::new();
+    let mut iter = args.iter();
+    while let Some(raw) = iter.next() {
+        let arg = text(raw, "argument")?;
+        if common.take(&arg, &mut iter, false)? {
+            continue;
+        }
+        if arg.starts_with('-') && arg != "-" {
+            return Err(format!("unknown check option '{arg}'"));
+        }
+        files.push(arg);
+    }
+    if files.is_empty() {
+        return Err("check requires at least one FILE".into());
+    }
+    let mut failed = false;
+    for file in files {
+        let loaded = Loaded::read(&file, common.format)?;
+        let doc = loaded.doc();
+        let width = resolve_width(common.width, &loaded.path)?;
+        for problem in check_doc(&doc, width) {
+            println!("{file}:{problem}");
+            failed |= !problem.contains(": note: ");
+        }
+    }
+    Ok(if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// Report prose lines past the margin and, for POD, verbatim lines past
+/// podcheck's limit. Unfixable lines are reported as notes.
+pub(super) fn check_doc(doc: &Doc, width: Option<usize>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut report = |offset: usize, message: String| {
+        problems.push((doc.line_of(offset), message));
+    };
+    for index in doc.all_blocks() {
+        let block = &doc.blocks[index];
+        if block.verbatim {
+            let limit = POD_VERBATIM_LIMIT
+                - POD_BASE_INDENT
+                - block.over_indent.min(POD_VERBATIM_LIMIT - POD_BASE_INDENT);
+            let mut offset = block.range.start;
+            for line in doc.src[block.range.clone()].split_inclusive('\n') {
+                let shown = expand_tabs(line.trim_end());
+                let length = shown.chars().count();
+                if length > limit {
+                    report(
+                        offset,
+                        format!(
+                            " verbatim line is {length} columns; podcheck allows {limit} here ({POD_VERBATIM_LIMIT} less {POD_BASE_INDENT} base indent and {} from =over)",
+                            block.over_indent
+                        ),
+                    );
+                }
+                offset += line.len();
+            }
+        }
+        let Some(width) = width else { continue };
+        if let Kind::Heading(_) = block.kind {
+            let line = doc.src[block.own.clone()].lines().next().unwrap_or("");
+            if display_width(line) > width {
+                report(
+                    block.own.start,
+                    format!(" note: heading is {} columns, past the {width}-column margin; headings cannot be wrapped", display_width(line)),
+                );
+            }
+        }
+    }
+    if let Some(width) = width {
+        for index in doc.prose_blocks() {
+            let block = &doc.blocks[index];
+            let mut offset = block.own.start;
+            let text_start = match (doc.format, block.kind) {
+                (DocFormat::Markdown, Kind::Item) => {
+                    markdown::item_text_start(&doc.src, block.range.start)
+                }
+                _ => block.own.start,
+            };
+            for line in doc.src[block.own.clone()].split_inclusive('\n') {
+                let content = line.trim_end();
+                let columns = display_width(content);
+                if columns > width {
+                    let words_from = if offset <= text_start && text_start < offset + line.len() {
+                        text_start - offset
+                    } else {
+                        0
+                    };
+                    let words = content[words_from.min(content.len())..]
+                        .split_whitespace()
+                        .count();
+                    if words > 1 {
+                        report(
+                            offset,
+                            format!(" line is {columns} columns, past the {width}-column margin"),
+                        );
+                    } else {
+                        report(offset, format!(" note: one word runs to column {columns}, past the {width}-column margin"));
+                    }
+                }
+                offset += line.len();
+            }
+        }
+    }
+    problems.sort_by_key(|(line, _)| *line);
+    problems
+        .into_iter()
+        .map(|(line, message)| format!("{line}:{message}"))
+        .collect()
+}
+
+fn expand_tabs(line: &str) -> String {
+    let mut output = String::new();
+    for ch in line.chars() {
+        if ch == '\t' {
+            let spaces = 8 - output.chars().count() % 8;
+            output.push_str(&" ".repeat(spaces));
+        } else {
+            output.push(ch);
+        }
+    }
+    output
+}
