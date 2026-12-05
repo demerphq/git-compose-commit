@@ -253,25 +253,25 @@ renders a Vec<Section>, so a format is a second and third renderer over the same
 sections; parsing and footer, table and list validation stay shared. One switch
 replaces the five separate flags originally suggested.
 
-- [ ] Add --format=plain|markdown|pod to both executables and the config file.
-- [ ] Add --bullet-char=-|* (also a config key). It is useful on its own in
+- [x] Add --format=plain|markdown|pod to both executables and the config file.
+- [x] Add --bullet-char=-|* (also a config key). It is useful on its own in
   plain output, which every markdown file here needs today; --format=markdown
   defaults it to -. This can ship before --format.
-- [ ] Add --code LANG TEXT (LANG may be empty): neither wrapped nor indented.
+- [x] Add --code LANG TEXT (LANG may be empty): neither wrapped nor indented.
   Markdown fences it with the language; POD emits a verbatim block; plain emits
   it as is. --detail indents by four spaces, which is wrong inside markdown
   documents. This can ship before --format.
-- [ ] Treat input text as already in the target markup: users write C<foo> or
+- [x] Treat input text as already in the target markup: users write C<foo> or
   `foo` themselves. Do not escape *, _, < or E<lt>; only make wrapping safe.
-- [ ] Add a heading section: --heading N TEXT, for example --heading 2 "Layer 1"
+- [x] Add a heading section: --heading N TEXT, for example --heading 2 "Layer 1"
   giving ## Layer 1 with blank lines around it. Only --banner exists today, and
   it is decorative; markdown needs #/## headings with blank lines around them
   and POD needs =head1 to =head4.
-- [ ] Add a no-wrap setting, such as --wrap-width=0. GitHub renders single
+- [x] Add a no-wrap setting, such as --wrap-width=0. GitHub renders single
   newlines in PR descriptions and comments as line breaks, so wrapped markdown
   passed to gh pr create --body-file renders ragged. Committed .md files do not
   have this problem.
-- [ ] Decide whether --format is useful for git-compose-commit itself or only
+- [x] Decide whether --format is useful for git-compose-commit itself or only
   for cli-compose-text; keep it in the shared parser either way.
 
 Section mapping:
@@ -294,15 +294,15 @@ links and code spans, but CommonMark allows a newline inside link text and
 treats one inside a code span as a space. The real hazard is a wrapped line that
 begins with a character carrying block meaning.
 
-- [ ] Treat [text](url), `code`, C<...>, L<...> and similar inline constructs as
+- [x] Treat [text](url), `code`, C<...>, L<...> and similar inline constructs as
   unbreakable words. This costs little and avoids renderers that differ from
   CommonMark.
-- [ ] Markdown: never start a continuation line with #, -, +, *, >, |, = or a
+- [x] Markdown: never start a continuation line with #, -, +, *, >, |, = or a
   number followed by . or ); it would become a heading, list item, quote, table
   row or setext underline.
-- [ ] POD: never start a continuation line with = (a command) or whitespace (a
+- [x] POD: never start a continuation line with = (a command) or whitespace (a
   verbatim paragraph).
-- [ ] Share this wrapper between composing, reflow and editing.
+- [x] Share this wrapper between composing, reflow and editing.
 
 ## 3. Block model
 
@@ -311,28 +311,28 @@ kind, nesting, list marker style, indent and source byte or line range.
 Everything outside the blocks being changed is copied through byte for byte;
 nothing is reprinted from an AST.
 
-- [ ] POD: paragraphs are separated by blank lines; a paragraph starting with =
+- [x] POD: paragraphs are separated by blank lines; a paragraph starting with =
   is a command, one starting with whitespace is verbatim, the rest are ordinary
   text. Track =head nesting, =over/=item/=back lists, and skip =begin/=end and
   =for regions.
-- [ ] POD inside code: in .pm and .pl files, model only the POD regions between
+- [x] POD inside code: in .pm and .pl files, model only the POD regions between
   =pod (or any command) and =cut.
-- [ ] Markdown: CommonMark plus GFM tables and footnotes, using pulldown-cmark
+- [x] Markdown: CommonMark plus GFM tables and footnotes, using pulldown-cmark
   and its into_offset_iter source ranges to locate headings, list items and
   paragraphs. Fenced and indented code, tables, HTML and link reference
   definitions are opaque.
 - [ ] Plain text: a looser mode for commit messages and plain files, recognising
   only paragraphs and the lists this tool emits.
-- [ ] Detect the format from the file extension (.pod, .pm, .pl, .md); --format
+- [x] Detect the format from the file extension (.pod, .pm, .pl, .md); --format
   overrides it.
 
 ## 4. Check
 
-- [ ] Add --check FILE [--wrap-width N] that reports prose lines over the
+- [x] Add --check FILE [--wrap-width N] that reports prose lines over the
   margin, with file and line, skipping fenced code and tables, and exits
   nonzero. Use it as a porting-style check for planning/ and the markdown
   documents. Reflow that would change nothing means reflowable text is clean.
-- [ ] Also report overlong lines the tool cannot fix, such as verbatim, code and
+- [x] Also report overlong lines the tool cannot fix, such as verbatim, code and
   table lines; otherwise a clean reflow does not mean a clean file.
 
 ## 5. Reflow
@@ -346,14 +346,14 @@ markdown file from an AST, which also rewrites bullets, emphasis and tables and
 produces noisy diffs. CPAN Pod::Tidy (podtidy) already reflows POD ordinary
 paragraphs and leaves verbatim alone. par and fmt are the plain-text versions.
 
-- [ ] Default to reflowing only the paragraphs that changed: those overlapping
-  git diff hunks, or a --lines A-B range. Reflowing a whole file such as
-  perldelta rewraps paragraphs nobody touched, and upstream reviewers will
-  reject that diff. Whole-file reflow is explicit.
-- [ ] POD first: block classification is trivial, so reflow is a small job.
+- [x] Reflow has no default scope: it takes --lines A-B, --at SELECTOR or an
+  explicit --all, so unrelated paragraphs are never rewrapped by accident.
+  Mapping git diff hunks to --lines is left to the caller, since
+  cli-compose-text never invokes Git.
+- [x] POD first: block classification is trivial, so reflow is a small job.
   Markdown second, rewrapping only the byte ranges pulldown-cmark reports for
   paragraphs.
-- [ ] Preserve each list item's hanging indent and marker while rewrapping its
+- [x] Preserve each list item's hanging indent and marker while rewrapping its
   text.
 
 ## 6. Structured editing (slice and dice)
@@ -388,18 +388,18 @@ selector.
 
 - [ ] Add --between START END only once a file with genuine markers needs it;
   see the adversarial findings below.
-- [ ] Each selector step must match exactly one block; otherwise fail and list
+- [x] Each selector step must match exactly one block; otherwise fail and list
   the candidates with line numbers, so a wrong match is a loud error instead of
   a silent bad edit.
-- [ ] Do not let selectors grow into a query language; consistent with the rule
+- [x] Do not let selectors grow into a query language; consistent with the rule
   against template languages above.
-- [ ] Actions: --show prints the selected block (read-only slice); --replace,
+- [x] Actions: --show prints the selected block (read-only slice); --replace,
   --before and --after replace or insert siblings; --append adds a child, such
   as a new list item or a paragraph in a section; --delete removes the block and
   its children; --reflow rewraps only that block.
-- [ ] Write atomically. --stdout previews the result and --diff prints a unified
+- [x] Write atomically. --stdout previews the result and --diff prints a unified
   diff, matching the composer's output options.
-- [ ] Edit options are parsed by the edit subcommand before compose options, so
+- [x] Edit options are parsed by the edit subcommand before compose options, so
   the two sets must not share names.
 
 ## Tool split
@@ -419,20 +419,21 @@ separate documentation.
 | no-wrap (--wrap-width=0)   | text only | commit bodies should wrap       |
 | edit, --check, reflow      | text only | file operations; Git has --edit |
 
-- [ ] Pass Tool::Commit or Tool::Text to parse_args. In commit mode, recognise
+- [x] Pass Tool::Commit or Tool::Text to parse_args. In commit mode, recognise
   text-only options and reject them with a clear error such as "--heading is
   only available in cli-compose-text", so they never fall through to Git.
-- [ ] Dispatch the edit subcommand in run_compose_text_inner before compose;
+- [x] Dispatch the edit subcommand in run_compose_text_inner before compose;
   git-compose-commit never sees it.
-- [ ] Text-only options need no --compose- prefixed alias; that exists only to
-  avoid collisions with Git.
+- [x] Text-only options also get --compose- prefixed aliases. They are not
+  needed to avoid Git collisions, but keep the rule that every compose option
+  has one.
 - [ ] Shared wrapper: never begin a wrapped line with #, ideally with Git's
   core.commentChar. With --edit or --cleanup=strip passed through, Git deletes
   such lines from the commit.
-- [ ] Give cli-compose-text its own help topics for text-only features instead
+- [x] Give cli-compose-text its own help topics for text-only features instead
   of reusing git-compose-commit topics with string replacement, and keep them
   out of git-compose-commit help and skills.
-- [ ] Text-only config keys such as format live in ~/.compose-commit.toml and
+- [x] Text-only config keys such as format live in ~/.compose-commit.toml and
   are ignored by git-compose-commit.
 
 ## Adversarial findings
