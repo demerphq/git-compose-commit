@@ -21,8 +21,10 @@ SELECTORS
 
   KIND is heading, head1 to head6, list, item or para. TEXT matches the start
   of the block's text with whitespace collapsed; list markers and checkboxes
-  are ignored. A number instead of text picks the Nth block of that kind,
-  counting only the nearest ones, so item:3 is the third top-level item.
+  are ignored. When no block starts with TEXT, a block containing it matches,
+  so heading:Block model finds "3. Block model". A number instead of text
+  picks the Nth block of that kind, counting only the nearest ones, so item:3
+  is the third top-level item.
   Every step must match exactly one block; otherwise the command fails and
   lists the candidates with their line numbers.
 

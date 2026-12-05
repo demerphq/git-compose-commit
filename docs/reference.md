@@ -757,9 +757,11 @@ and new text in it is written in the composer's plain style.
 A selector names a block by a path of `KIND:TEXT` steps, each searched inside
 the block the previous step found. `KIND` is `heading`, `head1` to `head6`,
 `list`, `item` or `para`. `TEXT` matches the start of the block's text with
-whitespace collapsed and list markers and checkboxes ignored. A number picks
-the Nth block of that kind instead. Every step must match exactly one block;
-otherwise the command fails and lists the candidates with their line numbers.
+whitespace collapsed and list markers and checkboxes ignored; when no block
+starts with it, a block containing it matches, so `heading:Block model` finds
+`3. Block model`. A number picks the Nth block of that kind instead. Every step
+must match exactly one block; otherwise the command fails and lists the
+candidates with their line numbers.
 
 ```sh
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \

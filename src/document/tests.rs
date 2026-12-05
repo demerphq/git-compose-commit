@@ -316,3 +316,15 @@ fn front_matter_is_left_alone() {
     let after = apply(src, &reflow_all(&doc, 20));
     assert_eq!(after, src.replace("short\ntext", "short text"));
 }
+
+#[test]
+fn selector_text_falls_back_to_containing() {
+    let doc = md("# 1. Intro\n\n# 2. Block model\n\ntext\n\n# 3. Block layout\n");
+    assert_eq!(
+        shown(&doc, "heading:Block model"),
+        "# 2. Block model\n\ntext\n"
+    );
+    // Starting matches win, so a fallback never makes a selector ambiguous.
+    assert_eq!(shown(&doc, "heading:1."), "# 1. Intro\n");
+    assert!(doc.resolve("heading:Block").is_err());
+}

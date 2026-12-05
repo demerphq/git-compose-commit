@@ -215,13 +215,25 @@ impl Doc {
             .collect();
             let matches: Vec<usize> = match &step.spec {
                 Spec::Ordinal(n) => candidates.get(n - 1).copied().into_iter().collect(),
+                // Text matches from the start of a block; when nothing starts
+                // with it, fall back to blocks containing it, so "Block model"
+                // finds "3. Block model". Either way exactly one must match.
                 Spec::Prefix(prefix) => {
                     let prefix = normalize(prefix);
-                    candidates
+                    let starting: Vec<usize> = candidates
                         .iter()
                         .copied()
                         .filter(|&index| self.blocks[index].text.starts_with(&prefix))
-                        .collect()
+                        .collect();
+                    if starting.is_empty() {
+                        candidates
+                            .iter()
+                            .copied()
+                            .filter(|&index| self.blocks[index].text.contains(&prefix))
+                            .collect()
+                    } else {
+                        starting
+                    }
                 }
             };
             match matches.as_slice() {
