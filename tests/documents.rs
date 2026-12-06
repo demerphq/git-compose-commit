@@ -104,6 +104,19 @@ fn replace_keeps_marker_box_children_and_other_bytes() {
         "- [ ] Recheck the assets once the\n  mirrors have caught up with the\n  release.\n",
     );
     assert_eq!(dir.read("todo.md"), expected);
+
+    dir.ok(&[
+        "edit",
+        "todo.md",
+        "--at=item:Build",
+        "--replace",
+        "--text",
+        "Publish the release.",
+    ]);
+    assert_eq!(
+        dir.read("todo.md"),
+        expected.replace("- [x] Build the release.", "- [x] Publish the release.")
+    );
 }
 
 #[test]
@@ -282,6 +295,45 @@ fn crlf_final_newline_permissions_and_symlinks_survive() {
 }
 
 #[test]
+fn diff_applies_to_a_file_without_a_final_newline() {
+    let dir = Scratch::new();
+    for (before, after) in [
+        ("Old text", "New text"),
+        ("# Heading\r\n\r\nOld text", "# Heading\r\n\r\nNew text"),
+    ] {
+        dir.write("doc.md", before);
+        let diff = dir.ok(&[
+            "edit",
+            "doc.md",
+            "--at=para:Old",
+            "--replace",
+            "--text",
+            "New text",
+            "--diff",
+        ]);
+        assert_eq!(
+            diff.matches("\\ No newline at end of file\n").count(),
+            2,
+            "{diff:?}"
+        );
+        assert_eq!(dir.read("doc.md"), before);
+        let patch = dir.write("change.patch", &diff);
+        let output = Command::new("git")
+            .arg("apply")
+            .arg(patch)
+            .current_dir(&dir.0)
+            .output()
+            .expect("apply document diff");
+        assert!(
+            output.status.success(),
+            "{}\n{diff}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(dir.read("doc.md"), after);
+    }
+}
+
+#[test]
 fn check_reports_and_sets_exit_status() {
     let dir = Scratch::new();
     let file = dir.write(
@@ -380,6 +432,22 @@ fn pod_edit_and_check() {
 }
 
 #[test]
+fn replacing_a_pod_list_keeps_its_delimiters() {
+    let dir = Scratch::new();
+    let original = "=head1 Lists\n\n=over 7\n\n=item *\n\nOld.\n\n=back\n\n=cut\n";
+    dir.write("doc.pod", original);
+    dir.ok(&[
+        "edit",
+        "doc.pod",
+        "--at=list:1",
+        "--replace",
+        "--text",
+        "New.",
+    ]);
+    assert_eq!(dir.read("doc.pod"), original.replace("Old.", "New."));
+}
+
+#[test]
 fn subcommand_help_and_commit_tool_rejections() {
     let dir = Scratch::new();
     assert!(dir.ok(&["edit", "--help"]).contains("SELECTORS"));
@@ -397,6 +465,10 @@ fn subcommand_help_and_commit_tool_rejections() {
 fn done_and_todo_flip_or_add_boxes() {
     let dir = Scratch::new();
     dir.write("todo.md", TODO);
+    assert_eq!(
+        dir.ok(&["edit", "todo.md", "--at=item:Build", "--done", "--diff"]),
+        ""
+    );
     dir.ok(&["edit", "todo.md", "--at", "item:Review", "--done"]);
     dir.ok(&["edit", "todo.md", "--at", "item:Build", "--todo"]);
     dir.ok(&["edit", "todo.md", "--at", "item:nested", "--done"]);

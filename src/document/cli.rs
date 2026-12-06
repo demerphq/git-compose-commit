@@ -134,15 +134,36 @@ impl Loaded {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let temp = target.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
-        let result = fs::write(&temp, self.restore(text))
-            .and_then(|()| fs::set_permissions(&temp, permissions))
-            .and_then(|()| fs::rename(&temp, &target));
-        if let Err(error) = result {
-            let _ = fs::remove_file(&temp);
-            return Err(format!("could not write {}: {error}", self.name));
+        let contents = self.restore(text);
+        for attempt in 0..100 {
+            let temp =
+                target.with_file_name(format!(".{file_name}.{}-{attempt}.tmp", std::process::id()));
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = match options.open(&temp) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(format!("could not write {}: {error}", self.name)),
+            };
+            let written = file
+                .write_all(contents.as_bytes())
+                .and_then(|()| file.set_permissions(permissions));
+            drop(file);
+            if let Err(error) = written.and_then(|()| fs::rename(&temp, &target)) {
+                let _ = fs::remove_file(&temp);
+                return Err(format!("could not write {}: {error}", self.name));
+            }
+            return Ok(());
         }
-        Ok(())
+        Err(format!(
+            "could not allocate a temporary file for {}",
+            self.name
+        ))
     }
 }
 
@@ -251,7 +272,17 @@ impl Common {
         match output {
             Output::Diff => {
                 if !splices.is_empty() {
-                    print(&loaded.restore(&unified_diff(&loaded.name, &loaded.src, splices)))?;
+                    let diff = if loaded.added_newline {
+                        let source = loaded.restore(&loaded.src);
+                        let replacement = Splice {
+                            range: 0..source.len(),
+                            text: loaded.restore(&apply(&loaded.src, splices)),
+                        };
+                        unified_diff(&loaded.name, &source, &[replacement])
+                    } else {
+                        loaded.restore(&unified_diff(&loaded.name, &loaded.src, splices))
+                    };
+                    print(&diff)?;
                 }
             }
             Output::Stdout => print(&loaded.restore(&apply(&loaded.src, splices)))?,
@@ -695,9 +726,15 @@ fn plan(
                 ctx,
                 block.loose,
             );
+            let text = if doc.format == DocFormat::Pod {
+                let opening = doc.src[block.own.clone()].trim_end_matches('\n');
+                format!("{opening}\n\n{rendered}\n\n=back\n")
+            } else {
+                format!("{rendered}\n")
+            };
             vec![Splice {
                 range: block.range.clone(),
-                text: format!("{rendered}\n"),
+                text,
             }]
         }
         (Kind::Heading(level), Action::Replace) if !subtree => {
@@ -772,7 +809,7 @@ fn replace_item_text(
 ) -> Result<Splice, String> {
     let block = &doc.blocks[target];
     let info = block.item.clone().expect("an item");
-    let entries = item_entries(sections, info.marker, info.checkbox)?;
+    let entries = item_entries(sections, info.marker, None)?;
     if entries.len() != 1 {
         return Err("--replace changes one item's text; use --subtree to replace the item with nested items".into());
     }
@@ -1242,4 +1279,32 @@ fn expand_tabs(line: &str) -> String {
         }
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_preserves_an_existing_temporary_file() {
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("cli-compose-text-temp-file-{pid}"));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("doc.md");
+        fs::write(&target, "Old text\n").unwrap();
+        let occupied = dir.join(format!(".doc.md.{pid}-0.tmp"));
+        fs::write(&occupied, "Other file\n").unwrap();
+
+        let loaded = Loaded::read(target.to_str().unwrap(), None).unwrap();
+        let result = loaded.write("New text\n");
+        let updated = fs::read_to_string(target);
+        let untouched = fs::read_to_string(occupied);
+        let count = fs::read_dir(&dir).unwrap().count();
+        fs::remove_dir_all(dir).unwrap();
+
+        result.unwrap();
+        assert_eq!(updated.unwrap(), "New text\n");
+        assert_eq!(untouched.unwrap(), "Other file\n");
+        assert_eq!(count, 2);
+    }
 }

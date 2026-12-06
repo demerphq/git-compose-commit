@@ -495,6 +495,9 @@ pub(crate) fn unified_diff(name: &str, src: &str, splices: &[Splice]) -> String 
         .iter()
         .filter_map(|splice| minimize(src, splice))
         .collect();
+    if splices.is_empty() {
+        return String::new();
+    }
     let lines: Vec<&str> = src.split_inclusive('\n').collect();
     let mut starts = Vec::with_capacity(lines.len() + 1);
     let mut offset = 0;
