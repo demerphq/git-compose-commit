@@ -41,11 +41,16 @@ destination's parent first. Both executables share a catalog and producer
 identity. Rerun the same command after upgrading either executable.
 
 Each installed skill has a one-line `.clias` marker naming the producer and
-the skill's version. A skill at the same or a newer version is left alone. An
-older one is deleted and rewritten, so local edits to a managed skill are lost
-when it is upgraded. A directory without the marker, or with another
-producer's, is a conflict and nothing is written. To downgrade, delete the
-skill directory and rerun the command.
+the skill's version. A skill at the same or a newer version is left alone.
+The command stages new files before moving an older skill aside. A successful
+upgrade replaces the whole skill directory, including local edits. A directory
+without the marker, or with another producer's, is a conflict and nothing is
+written. To downgrade, delete the skill directory and rerun the command.
+
+After a failure or interruption, a remaining `.clias-update` directory may
+hold previous copies under `previous/`. Wait for any active synchronization
+to finish, back up the destination, and check those copies before restoring
+a missing skill. Move the workspace aside after recovery before retrying.
 
 ### Migrate a manual or legacy installation
 

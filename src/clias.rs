@@ -104,33 +104,74 @@ fn find_skill<'a, 'b>(skills: &'a [Skill<'b>], name: &str) -> io::Result<&'a Ski
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("unknown skill '{name}'")))
 }
 
-/// Write each selected skill whose installed copy is absent or older. Every
-/// conflict is reported before any directory changes.
+/// Stage all replacements before moving any installed skill.
 fn write_directory(destination: &Path, producer: &str, skills: &[Skill<'_>]) -> io::Result<()> {
     match fs::create_dir(destination) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists && destination.is_dir() => {}
         result => result.map_err(|error| context(error, destination))?,
     }
-    let mut pending = Vec::new();
-    for skill in skills {
-        let root = destination.join(skill.name);
-        let installed = match installed_version(&root, producer)? {
-            None => false,
-            Some(version) if compare_versions(&version, skill.version) == Ordering::Less => true,
-            Some(_) => continue,
-        };
-        pending.push((skill, root, installed));
+    if skills.is_empty() {
+        return Ok(());
     }
-    for (skill, root, installed) in pending {
-        if installed {
-            fs::remove_dir_all(&root).map_err(|error| context(error, &root))?;
+    let workspace = destination.join(".clias-update");
+    fs::create_dir(&workspace).map_err(|error| context(error, &workspace))?;
+    let staged = workspace.join("new");
+    let backups = workspace.join("previous");
+    let mut keep_backups = false;
+    let result = (|| {
+        let mut pending = Vec::new();
+        for skill in skills {
+            let root = destination.join(skill.name);
+            let installed = match installed_version(&root, producer)? {
+                None => false,
+                Some(version) if compare_versions(&version, skill.version) == Ordering::Less => {
+                    true
+                }
+                Some(_) => continue,
+            };
+            pending.push((skill, root, installed));
         }
-        if let Err(error) = write_skill(&root, producer, skill) {
-            let _ = fs::remove_dir_all(&root);
-            return Err(context(error, &root));
+        if pending.is_empty() {
+            return Ok(());
+        }
+        fs::create_dir(&staged)?;
+        fs::create_dir(&backups)?;
+        for (skill, root, _) in &pending {
+            write_skill(&staged.join(skill.name), producer, skill)
+                .map_err(|error| context(error, root))?;
+        }
+        for (skill, root, installed) in pending {
+            let backup = backups.join(skill.name);
+            if installed {
+                fs::rename(&root, &backup).map_err(|error| context(error, &root))?;
+            }
+            if let Err(error) = fs::rename(staged.join(skill.name), &root) {
+                if installed {
+                    if let Err(restore) = fs::rename(&backup, &root) {
+                        keep_backups = true;
+                        return Err(io::Error::new(error.kind(), format!(
+                            "{root:?}: {error}. Restore failed: {restore}. Previous skill remains at {backup:?}"
+                        )));
+                    }
+                }
+                return Err(context(error, &root));
+            }
+        }
+        Ok(())
+    })();
+
+    if !keep_backups {
+        if let Err(error) = fs::remove_dir_all(&workspace) {
+            return match result {
+                Err(original) => Err(io::Error::new(
+                    original.kind(),
+                    format!("{original}. Could not remove {workspace:?}: {error}"),
+                )),
+                Ok(()) => Err(context(error, &workspace)),
+            };
         }
     }
-    Ok(())
+    result
 }
 
 /// Return the version this producer installed at `root`, or None when the
