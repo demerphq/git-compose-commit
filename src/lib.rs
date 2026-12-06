@@ -4183,22 +4183,40 @@ fn create_message_file(message: &str) -> io::Result<PathBuf> {
 /// core.commentChar when it cleans up a message. "auto" picks a character no
 /// line starts with, so # remains the only one worth avoiding then.
 fn git_comment_prefix() -> Option<String> {
-    for key in ["core.commentString", "core.commentChar"] {
-        let output = Command::new("git")
-            .args(["config", "--get", key])
-            .output()
-            .ok()?;
-        if output.status.success() {
-            let value = String::from_utf8_lossy(&output.stdout)
-                .trim_end_matches('\n')
-                .to_owned();
-            if !value.is_empty() && value != "auto" {
-                return Some(value);
-            }
-            return None;
-        }
+    let output = Command::new("git")
+        .args([
+            "config",
+            "--null",
+            "--get-regexp",
+            r"^core\.comment(char|string)$",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
     }
-    None
+    let config = String::from_utf8_lossy(&output.stdout);
+    let mut entries = config
+        .split('\0')
+        .rev()
+        .filter_map(|entry| entry.split_once('\n'));
+    let (key, mut value) = entries.next()?;
+    if key == "core.commentstring" && git_supports_comment_string() == Some(false) {
+        (_, value) = entries.find(|(key, _)| *key == "core.commentchar")?;
+    }
+    (!value.is_empty() && value != "auto").then(|| value.to_owned())
+}
+
+fn git_supports_comment_string() -> Option<bool> {
+    let output = Command::new("git").arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let version = String::from_utf8_lossy(&output.stdout);
+    let mut components = version.split_ascii_whitespace().nth(2)?.split('.');
+    let major = components.next()?.parse::<u32>().ok()?;
+    let minor = components.next()?.parse::<u32>().ok()?;
+    Some((major, minor) >= (2, 45))
 }
 
 fn run_inner() -> Result<ExitCode, String> {

@@ -63,8 +63,8 @@ To inspect the message first, use `--stdout`:
 git-compose-commit --subject 'Preview this message' --text 'No commit is made.' --stdout
 ```
 
-The preview is printed; Git is not invoked and no commit is created. Once
-you are happy with it, run your command again without `--stdout` to commit.
+The preview reads Git's configured comment prefix and prints the composed
+message. To create a commit, rerun the command without `--stdout`.
 
 Use `--output FILE` to write the message to a file instead. **This also skips
 `git commit`**: it does not both write the file and create a commit.

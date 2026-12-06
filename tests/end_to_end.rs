@@ -847,3 +847,35 @@ fn wrapping_avoids_the_configured_comment_character() {
         "values are\nkept ;separated here\n"
     );
 }
+
+#[test]
+fn wrapping_uses_the_comment_prefix_recognized_by_git() {
+    for keys in [
+        [("core.commentChar", ";"), ("core.commentString", "!")],
+        [("core.commentString", "!"), ("core.commentChar", ";")],
+    ] {
+        let repo = TestRepo::new();
+        for (key, value) in keys {
+            run_git(repo.path(), &["config", key, value]);
+        }
+        repo.stage_sample_file();
+        let output = run_composer(
+            repo.path(),
+            &[
+                "--subject=Keep both paragraphs",
+                "--wrap-width=20",
+                "--text=values are kept ;separated here",
+                "--text=values are kept !important here",
+                "--cleanup=strip",
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let message = committed_message(repo.path());
+        assert!(message.contains(";separated here"), "{message}");
+        assert!(message.contains("!important here"), "{message}");
+    }
+}
