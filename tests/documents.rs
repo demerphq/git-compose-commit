@@ -661,3 +661,54 @@ fn substitute_finds_wrapped_phrases_and_guards_counts() {
         )
     );
 }
+
+#[test]
+fn substitute_regex_expands_groups() {
+    let dir = Scratch::new();
+    dir.write(
+        "Changes",
+        "1.02\n    * Fix it (PR #12).\n    * Fix more (pr #13).\n",
+    );
+    dir.ok(&[
+        "substitute",
+        "Changes",
+        "--format",
+        "plain",
+        "--regex",
+        "--ignore-case",
+        "--find",
+        r"\(PR #(\d+)\)",
+        "--with",
+        "(GH-$1)",
+        "--all",
+    ]);
+    assert_eq!(
+        dir.read("Changes"),
+        "1.02\n    * Fix it (GH-12).\n    * Fix more (GH-13).\n"
+    );
+    // ^ and $ anchor at each line.
+    dir.ok(&[
+        "substitute",
+        "Changes",
+        "--format",
+        "plain",
+        "--regex",
+        "--find",
+        r"^(\d+)\.(\d+)$",
+        "--with",
+        "v$1.$2",
+    ]);
+    assert!(dir.read("Changes").starts_with("v1.02\n"));
+    let error = dir.fails(&[
+        "substitute",
+        "Changes",
+        "--format",
+        "plain",
+        "--regex",
+        "--find",
+        "(",
+        "--with",
+        "",
+    ]);
+    assert!(error.contains("not a valid pattern"), "{error}");
+}

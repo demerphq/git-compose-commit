@@ -82,6 +82,9 @@ SUBSTITUTE
   --count N       Replace every match, failing unless there are N
   --word          Match only whole words
   --exact         Match --find byte for byte, whitespace included
+  --regex         Read --find as a regular expression; ^ and $ match at
+                  each line, and --with fills in $1 or ${name} from it
+  --ignore-case   Match letters in either case
   --at SELECTOR   Search only inside one block
   --lines A-B     Search only these lines
   --reflow        Rewrap the paragraphs and items the replacements changed

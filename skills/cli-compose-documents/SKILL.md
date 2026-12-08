@@ -21,8 +21,9 @@ For plain files such as Perl Changes, or edits that do not fit a block, select
 whole lines with --lines A-B (30-$ runs to the end) and give --expect TEXT so
 the edit fails if the lines moved; --raw TEXT writes a line exactly as given.
 Use cli-compose-text substitute FILE --find TEXT --with TEXT to change a
-phrase even where it was wrapped; it requires exactly one match unless --all
-or --count N is given, and --reflow rewraps the changed paragraphs.
+phrase even where it was wrapped, or add --regex for a pattern with $1
+groups; it requires exactly one match unless --all or --count N is given,
+and --reflow rewraps the changed paragraphs.
 
 Use cli-compose-text check FILE to find prose lines past the margin, and for
 POD the verbatim lines podcheck rejects. Use reflow with --lines or --at

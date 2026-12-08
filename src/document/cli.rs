@@ -1484,6 +1484,7 @@ fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
     let (mut find, mut with) = (None, None);
     let (mut selector, mut lines) = (None, None);
     let (mut exact, mut word, mut all, mut rewrap) = (false, false, false, false);
+    let (mut regex, mut ignore_case) = (false, false);
     let mut count = None;
     let mut iter = args.iter();
     while let Some(raw) = iter.next() {
@@ -1520,6 +1521,8 @@ fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
                 );
             }
             "--exact" => exact = true,
+            "--regex" => regex = true,
+            "--ignore-case" => ignore_case = true,
             "--word" => word = true,
             "--all" => all = true,
             "--reflow" => rewrap = true,
@@ -1536,6 +1539,24 @@ fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
     if selector.is_some() && lines.is_some() {
         return Err("substitute takes --at or --lines, not both".into());
     }
+    if regex && exact {
+        return Err("--regex and --exact cannot be combined".into());
+    }
+    let pattern = if regex {
+        find.clone()
+    } else if exact {
+        regex::escape(&find)
+    } else {
+        find.split_whitespace()
+            .map(regex::escape)
+            .collect::<Vec<_>>()
+            .join(r"\s+")
+    };
+    let pattern = regex::RegexBuilder::new(&pattern)
+        .multi_line(true)
+        .case_insensitive(ignore_case)
+        .build()
+        .map_err(|error| format!("--find is not a valid pattern: {error}"))?;
     let loaded = Loaded::read(&file, common.format)?;
     let doc = loaded.doc();
     let scope = match (&selector, &lines) {
@@ -1543,13 +1564,14 @@ fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
         (_, Some(lines)) => line_span(&doc.src, lines)?,
         _ => 0..doc.src.len(),
     };
-    let found = find_matches(&doc.src, scope, &find, exact, word);
+    let found = find_matches(&doc.src, scope, &pattern, word, &with, regex);
     let wanted = match (count, all) {
         (Some(n), _) => Some(n),
         (None, true) => None,
         (None, false) => Some(1),
     };
     if found.is_empty() || wanted.is_some_and(|n| n != found.len()) {
+        let found: Vec<Range<usize>> = found.iter().map(|splice| splice.range.clone()).collect();
         let mut message = match found.len() {
             0 => format!("no match for '{find}'"),
             n => format!(
@@ -1570,13 +1592,7 @@ fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
         }
         return Err(message);
     }
-    let mut splices: Vec<Splice> = found
-        .into_iter()
-        .map(|range| Splice {
-            range,
-            text: with.clone(),
-        })
-        .collect();
+    let mut splices = found;
     if rewrap {
         let width = resolve_width(common.width, &loaded.path)?;
         let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
@@ -1586,46 +1602,51 @@ fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Non-overlapping matches of `find` inside `scope`. Unless `exact`, a run
-/// of whitespace in `find` matches any run of whitespace, line breaks and
-/// indentation included, so a phrase is found where it was wrapped.
+/// Non-overlapping matches of `pattern` inside `scope`, each with its
+/// replacement: `with`, with $1 and ${name} filled in from the match when
+/// `expand` is set. With `word`, a match must not continue a word on
+/// either side, a test that also suits matches starting or ending in
+/// punctuation, where a regex \b would not.
 fn find_matches(
     src: &str,
     scope: Range<usize>,
-    find: &str,
-    exact: bool,
+    pattern: &regex::Regex,
     word: bool,
-) -> Vec<Range<usize>> {
-    let words: Vec<&str> = if exact {
-        vec![find]
-    } else {
-        find.split_whitespace().collect()
-    };
+    with: &str,
+    expand: bool,
+) -> Vec<Splice> {
     let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let haystack = &src[..scope.end];
     let mut found = Vec::new();
     let mut from = scope.start;
-    while let Some(offset) = src[from..scope.end].find(words[0]) {
-        let start = from + offset;
-        let mut end = start + words[0].len();
-        let mut matched = true;
-        for next in &words[1..] {
-            let rest = &src[end..scope.end];
-            let gap = rest.len() - rest.trim_start().len();
-            if gap == 0 || !rest[gap..].starts_with(next) {
-                matched = false;
-                break;
-            }
-            end += gap + next.len();
-        }
+    while from <= scope.end {
+        let Some(captures) = pattern.captures_at(haystack, from) else {
+            break;
+        };
+        let whole = captures.get(0).expect("group 0 always matches");
+        let (start, end) = (whole.start(), whole.end());
         let bounded = !word
             || (!src[..start].chars().next_back().is_some_and(is_word)
                 && !src[end..].chars().next().is_some_and(is_word));
-        if matched && bounded {
-            found.push(start..end);
-            from = end;
-        } else {
-            from = start + src[start..].chars().next().map_or(1, char::len_utf8);
+        if bounded {
+            let text = if expand {
+                let mut text = String::new();
+                captures.expand(with, &mut text);
+                text
+            } else {
+                with.to_owned()
+            };
+            found.push(Splice {
+                range: start..end,
+                text,
+            });
         }
+        // Step past an empty match, or past a rejected start, by one char.
+        from = if bounded && end > start {
+            end
+        } else {
+            start + src[start..].chars().next().map_or(1, char::len_utf8)
+        };
     }
     found
 }
