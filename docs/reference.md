@@ -794,6 +794,11 @@ is indented like the first line replaced, or the line it is placed beside, and
 wrapped to fit; `--raw TEXT` instead writes one line exactly as given and may be
 repeated. Line numbers go stale after an earlier edit, so `--expect TEXT` makes
 the command fail unless the selection contains `TEXT`. It works with `--at` too.
+`--move-before WHERE` and `--move-after WHERE` move the selected block, with
+everything nested in it, or the selected lines. `WHERE` is a line number, `$`
+for the last line, or a selector. A block placed beside a block is spaced like
+its neighbours, with no gap in a tight list, while lines move exactly as they
+are.
 
 ```sh
 cli-compose-text edit Changes --lines 14-15 --expect 'configured archiver' \

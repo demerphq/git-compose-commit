@@ -47,13 +47,19 @@ EDIT
   --reflow    Rewrap the prose inside the block
   --done      Tick a markdown item's checkbox, adding one if needed
   --todo      Clear a markdown item's checkbox, adding one if needed
+  --move-before WHERE, --move-after WHERE
+              Move the block, with everything nested in it, or the lines
+              next to WHERE: a line number, $ for the last line, or a
+              selector. A block placed beside a block is spaced like its
+              neighbours; lines move exactly as they are.
 
-  --lines A-B picks whole lines instead of a block: 7, 10-20, or 30-$ where
-  $ is the last line. It takes --show, --replace, --before, --after, --delete
-  and --reflow, whatever blocks the lines cut through. Composed content is
-  indented like the first line replaced, or the line it is placed beside,
-  and wrapped to fit. --raw TEXT writes a line exactly as given; repeat it
-  for more lines. --raw works only with --lines and not with other content.
+  --lines A-B picks whole lines instead of a block: 7, 10-20, or 30-$ where $
+  is the last line. It takes --show, --replace, --before, --after, --delete
+  and --reflow, and the moves, whatever blocks the lines cut through. Composed
+  content is indented like the first line replaced, or the line it is placed
+  beside, and wrapped to fit. --raw TEXT writes a line exactly as given;
+  repeat it for more lines. --raw works only with --lines and not with other
+  content.
 
   --expect TEXT  Fail unless the selected block or lines contain TEXT,
                  compared with whitespace collapsed. Line numbers go stale

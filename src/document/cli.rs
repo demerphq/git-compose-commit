@@ -208,6 +208,8 @@ enum Action {
     Reflow,
     Done,
     Todo,
+    MoveBefore,
+    MoveAfter,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -333,6 +335,7 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
     let mut lines = None;
     let mut expect = None;
     let mut raw_lines: Vec<String> = Vec::new();
+    let mut destination = None;
     let mut action = None;
     let mut subtree = false;
     let mut compose_args = Vec::new();
@@ -367,6 +370,26 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
             if action.replace(chosen).is_some() {
                 return Err(ACTION_CHOICES.into());
             }
+            continue;
+        }
+        let moving = [
+            ("--move-before", Action::MoveBefore),
+            ("--move-after", Action::MoveAfter),
+        ]
+        .into_iter()
+        .find(|(name, _)| arg == *name || arg.starts_with(&format!("{name}=")));
+        if let Some((name, chosen)) = moving {
+            if action.replace(chosen).is_some() {
+                return Err(ACTION_CHOICES.into());
+            }
+            destination = Some(match arg.split_once('=') {
+                Some((_, value)) => value.to_owned(),
+                None => text(
+                    iter.next()
+                        .ok_or_else(|| format!("{name} requires a line or selector"))?,
+                    name,
+                )?,
+            });
             continue;
         }
         if arg == "--subtree" {
@@ -464,6 +487,21 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
             ));
         }
     }
+    if let Some(destination) = destination {
+        let removed = match target {
+            Target::Block(index) => delete(&doc, index).range,
+            Target::Lines(ref span) => span.clone(),
+        };
+        let splices = move_splices(
+            &doc,
+            &target,
+            removed,
+            &destination,
+            action == Action::MoveBefore,
+        )?;
+        common.finish(&loaded, &splices)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let width = resolve_width(common.width, &loaded.path)?;
     let parsed = if takes_content && raw_lines.is_empty() {
         Some(content(compose_args)?)
@@ -510,6 +548,63 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
     };
     common.finish(&loaded, &splices)?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Move the selected block or lines next to a destination: a line number,
+/// $ for the last line, or a selector. Lines move exactly as they are. A
+/// block moved beside another block is spaced like its neighbours: no gap
+/// in a tight list, otherwise a blank line, as --before and --after do.
+fn move_splices(
+    doc: &Doc,
+    target: &Target,
+    removed: Range<usize>,
+    destination: &str,
+    before: bool,
+) -> Result<Vec<Splice>, String> {
+    let src = &doc.src;
+    let source = match target {
+        Target::Block(index) => doc.blocks[*index].range.clone(),
+        Target::Lines(span) => span.clone(),
+    };
+    let is_line = destination == "$" || destination.chars().all(|ch| ch.is_ascii_digit());
+    let (place, dest_block) = if is_line {
+        (line_span(src, destination)?, None)
+    } else {
+        let index = doc.resolve(destination)?;
+        (doc.blocks[index].range.clone(), Some(index))
+    };
+    if place.start < source.end && source.start < place.end {
+        return Err("the destination is inside what is being moved".into());
+    }
+    let at = if before { place.start } else { place.end };
+    let moved = &src[source];
+    let gap = match (target, dest_block) {
+        (Target::Block(index), Some(dest)) => {
+            let tight_items = doc.blocks[*index].kind == Kind::Item
+                && doc.blocks[dest].kind == Kind::Item
+                && !is_loose(doc, dest);
+            if tight_items {
+                ""
+            } else {
+                "\n"
+            }
+        }
+        _ => "",
+    };
+    let text = if before {
+        format!("{moved}{gap}")
+    } else {
+        format!("{gap}{moved}")
+    };
+    // The insertion goes first: apply keeps the order of splices that start
+    // at the same offset.
+    Ok(vec![
+        insert(at, text),
+        Splice {
+            range: removed,
+            text: String::new(),
+        },
+    ])
 }
 
 /// Content for a line edit: composed and indented like its neighbour, or
@@ -1128,7 +1223,7 @@ fn append_child_items(
     }
 }
 
-const ACTION_CHOICES: &str = "choose one of --show, --replace, --before, --after, --append, --delete, --reflow, --done or --todo";
+const ACTION_CHOICES: &str = "choose one of --show, --replace, --before, --after, --append, --delete, --reflow, --done, --todo, --move-before or --move-after";
 
 /// Tick or clear an item's checkbox, adding one if it has none, without
 /// touching the item's text.

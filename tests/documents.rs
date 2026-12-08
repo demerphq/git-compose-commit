@@ -712,3 +712,49 @@ fn substitute_regex_expands_groups() {
     ]);
     assert!(error.contains("not a valid pattern"), "{error}");
 }
+
+#[test]
+fn edit_moves_blocks_and_lines() {
+    let dir = Scratch::new();
+    let src = "# Plan\n\n- one\n- two\n  - two.a\n- three\n\nPara A.\n\nPara B.\n";
+    dir.write("plan.md", src);
+    dir.ok(&[
+        "edit",
+        "plan.md",
+        "--at",
+        "item:2",
+        "--move-after",
+        "item:three",
+    ]);
+    assert_eq!(
+        dir.read("plan.md"),
+        src.replace("- two\n  - two.a\n- three\n", "- three\n- two\n  - two.a\n")
+    );
+    dir.write("plan.md", src);
+    dir.ok(&[
+        "edit",
+        "plan.md",
+        "--at",
+        "para:Para B",
+        "--move-before",
+        "para:Para A",
+    ]);
+    assert_eq!(
+        dir.read("plan.md"),
+        src.replace("Para A.\n\nPara B.", "Para B.\n\nPara A.")
+    );
+    dir.write("plan.md", src);
+    dir.ok(&["edit", "plan.md", "--lines", "1-2", "--move-after", "$"]);
+    assert_eq!(dir.read("plan.md"), format!("{}# Plan\n\n", &src[8..]));
+    dir.write("plan.md", src);
+    let error = dir.fails(&[
+        "edit",
+        "plan.md",
+        "--at",
+        "item:2",
+        "--move-before",
+        "item:two.a",
+    ]);
+    assert!(error.contains("inside what is being moved"), "{error}");
+    assert_eq!(dir.read("plan.md"), src);
+}
