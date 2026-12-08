@@ -1,10 +1,11 @@
-cli-compose-text edit, substitute, sub, check and reflow - change files
+cli-compose-text edit, substitute, sub, batch, check, reflow - change files
 
 Usage: cli-compose-text edit FILE (--at SELECTOR | --lines A-B) ACTION
                              [OPTIONS] [CONTENT]
        cli-compose-text substitute (FILE... | --git [PATH...]) --find TEXT
                                --with TEXT [OPTIONS]
        cli-compose-text sub FIND WITH [PATH...] [OPTIONS]
+       cli-compose-text batch FILE [OPTIONS] STEP [--then STEP]...
        cli-compose-text check [OPTIONS] FILE...
        cli-compose-text reflow FILE (--all | --lines A-B | --at SELECTOR)
                                [OPTIONS]
@@ -124,6 +125,25 @@ SUB
   Examples:
     cli-compose-text sub Foo::Bar Foo::Baz --diff
     cli-compose-text sub --regex 'Foo::(\w+)' 'Qux::$1' lib t
+
+BATCH
+
+  Run several edit and substitute steps on one file and write it once.
+  Every step selects from the file as it was read, so line numbers and
+  selectors do not shift as earlier steps change it. If any step fails,
+  or two steps change the same text, nothing is written. Give --format,
+  --wrap-width, --stdout and --diff before the first step; steps take no
+  FILE and cannot --show.
+
+  --then          Separate steps given on the command line
+  --script PATH   Read steps from PATH, or standard input for -, one per
+                  line, quoted as in the shell; # starts a comment
+
+  Example:
+    cli-compose-text batch Changes \
+      edit --lines 14-15 --delete \
+      --then edit --lines 20 --replace --raw '    * Fix the build.' \
+      --then substitute --find 'PR #288' --with 'GH #288'
 
 CHECK
 

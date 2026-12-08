@@ -805,6 +805,75 @@ fn format_is_needed_only_for_structure() {
 }
 
 #[test]
+fn batch_applies_steps_against_the_original() {
+    let dir = Scratch::new();
+    let src = "1.02\n    * Fix one.\n    * Fix two.\n\n1.01\n    * Initial release.\n";
+    dir.write("Changes", src);
+    // Line numbers in every step refer to the file as it was read.
+    dir.ok(&[
+        "batch",
+        "Changes",
+        "edit",
+        "--lines",
+        "2",
+        "--delete",
+        "--then",
+        "edit",
+        "--lines",
+        "6",
+        "--replace",
+        "--raw",
+        "    * First release.",
+        "--then",
+        "substitute",
+        "--find",
+        "Fix two",
+        "--with",
+        "Fix both",
+    ]);
+    assert_eq!(
+        dir.read("Changes"),
+        "1.02\n    * Fix both.\n\n1.01\n    * First release.\n"
+    );
+    dir.write("Changes", src);
+    dir.write(
+        "steps",
+        "# comments and blank lines are skipped\n\nedit --at 'item:Fix two' --move-before 'item:Fix one'\nsubstitute --find \"Initial\" --with 'First'\n",
+    );
+    dir.ok(&["batch", "Changes", "--script", "steps"]);
+    assert_eq!(
+        dir.read("Changes"),
+        "1.02\n    * Fix two.\n    * Fix one.\n\n1.01\n    * First release.\n"
+    );
+    // A failing or overlapping step leaves the file alone.
+    dir.write("Changes", src);
+    let error = dir.fails(&[
+        "batch", "Changes", "edit", "--lines", "2", "--delete", "--then", "edit", "--lines", "99",
+        "--delete",
+    ]);
+    assert!(error.contains("step 2:"), "{error}");
+    let error = dir.fails(&[
+        "batch",
+        "Changes",
+        "edit",
+        "--lines",
+        "2-3",
+        "--delete",
+        "--then",
+        "substitute",
+        "--find",
+        "Fix two",
+        "--with",
+        "x",
+    ]);
+    assert!(
+        error.contains("steps 1 and 2 both change line 3"),
+        "{error}"
+    );
+    assert_eq!(dir.read("Changes"), src);
+}
+
+#[test]
 fn sub_replaces_across_tracked_files() {
     let dir = Scratch::new();
     fs::create_dir(dir.0.join("lib")).unwrap();

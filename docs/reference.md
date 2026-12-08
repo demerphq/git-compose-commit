@@ -837,6 +837,17 @@ standard error. `--reflow` rewraps only files whose format is known.
 cli-compose-text sub --regex 'Foo::(\w+)' 'Qux::$1' lib t
 ```
 
+`batch FILE` runs several `edit` and `substitute` steps, separated by `--then`
+or read one per line from `--script PATH` with shell quoting, and writes the
+file once. Every step selects from the file as it was read, so line numbers and
+selectors do not shift as earlier steps change it. If any step fails, or two
+steps change the same text, nothing is written.
+
+```sh
+cli-compose-text batch Changes edit --lines 14-15 --delete \
+  --then substitute --find 'PR #288' --with 'GH #288'
+```
+
 `check` reports prose lines past the margin and exits with status 1 when it
 finds any. It skips code, tables and HTML, and reports a single long word or
 a long heading as a note only. For POD it applies podcheck's rule for verbatim

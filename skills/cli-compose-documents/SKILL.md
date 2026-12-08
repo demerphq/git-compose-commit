@@ -26,9 +26,12 @@ change a phrase even where it was wrapped, or add --regex for a pattern with
 $1 groups; it requires exactly one match unless --all or --count N is given,
 and --reflow rewraps the changed paragraphs.
 
-To rename something across a repository, use cli-compose-text sub FIND WITH
-[PATH...], which replaces every match in the files git tracks; review with
---diff first.
+To make several changes to one file, run cli-compose-text batch FILE with edit
+and substitute steps separated by --then: every step selects from the original
+text, so earlier steps never shift later line numbers, and nothing is written
+unless every step succeeds. To rename something across a repository, use
+cli-compose-text sub FIND WITH [PATH...], which replaces every match in the
+files git tracks; review with --diff first.
 
 Use cli-compose-text check FILE to find prose lines past the margin, and for
 POD the verbatim lines podcheck rejects. Use reflow with --lines or --at
