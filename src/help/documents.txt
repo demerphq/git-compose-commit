@@ -9,11 +9,14 @@ Usage: cli-compose-text edit FILE (--at SELECTOR | --lines A-B) ACTION
 
 These commands change only the lines they are asked to change; every other
 byte of the file is copied through unchanged. The format comes from the file
-extension: .md for markdown, .pod for POD, .pm, .pl and .t for POD embedded
-in Perl, and .txt for plain text. --format markdown|pod|plain overrides it.
+extension: .md for markdown, .pod for POD, .pm, .pl and .t for POD embedded in
+Perl, and .txt or no extension at all, as with Changes or README, for plain
+text. --format markdown|pod|plain overrides it. Other files need --format only
+for selectors, composed content and rewrapping: line edits with --raw,
+deletes, moves to a line and substitute without --reflow work on any file.
 Plain text is read line by line: list markers count at any indent, with
-continuation lines under the item text, while rules, boxed banners, tables
-and drawings are left alone. New text in it is written plain.
+continuation lines under the item text, while rules, boxed banners, tables and
+drawings are left alone. New text in it is written plain.
 
 SELECTORS
 

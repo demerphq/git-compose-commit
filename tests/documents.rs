@@ -758,3 +758,48 @@ fn edit_moves_blocks_and_lines() {
     assert!(error.contains("inside what is being moved"), "{error}");
     assert_eq!(dir.read("plan.md"), src);
 }
+
+#[test]
+fn format_is_needed_only_for_structure() {
+    let dir = Scratch::new();
+    // No extension: plain text, so selectors work without --format.
+    dir.write("Changes", "1.01\n    * Fix it.\n");
+    assert_eq!(
+        dir.ok(&["edit", "Changes", "--at", "item:Fix", "--show"]),
+        "    * Fix it.\n"
+    );
+    // An unknown extension still takes line edits and literal substitutes.
+    dir.write("code.c", "int a;\nint b;\n");
+    dir.ok(&[
+        "substitute",
+        "code.c",
+        "--find",
+        "int b",
+        "--with",
+        "long b",
+    ]);
+    dir.ok(&["edit", "code.c", "--lines", "1", "--move-after", "$"]);
+    dir.ok(&[
+        "edit",
+        "code.c",
+        "--lines",
+        "1",
+        "--before",
+        "--raw",
+        "#include <x.h>",
+    ]);
+    assert_eq!(dir.read("code.c"), "#include <x.h>\nlong b;\nint a;\n");
+    // Structure still needs a known format.
+    let error = dir.fails(&["edit", "code.c", "--lines", "1", "--replace", "--text", "x"]);
+    assert!(error.contains("cannot tell the format"), "{error}");
+    let error = dir.fails(&[
+        "substitute",
+        "code.c",
+        "--find",
+        "a",
+        "--with",
+        "c",
+        "--reflow",
+    ]);
+    assert!(error.contains("cannot tell the format"), "{error}");
+}

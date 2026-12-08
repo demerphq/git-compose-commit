@@ -750,12 +750,15 @@ strip such a line from the message.
 text, markdown and POD files. They change only the lines they select and copy
 every other byte through, so a one-item change makes a one-item diff. The format
 comes from the file extension: `.md` is markdown, `.pod` is POD, `.pm`, `.pl`
-and `.t` hold POD embedded in Perl, and `.txt` is plain text.
-`--format markdown|pod|plain` overrides it. Plain text, such as a commit message
-or a Perl Changes file, is read line by line: a list marker counts at any
-indent, with its continuation lines under the item text, and rules, boxed
-banners, tables and drawings are left alone. New text in it is written in the
-composer's plain style.
+and `.t` hold POD embedded in Perl, and `.txt`, or no extension at all as with
+`Changes` or `README`, is plain text. `--format markdown|pod|plain` overrides
+it. Other files need `--format` only for selectors, composed content and
+rewrapping. Line edits with `--raw`, deletes, moves to a line, and `substitute`
+without `--reflow` work on any file. Plain text, such as a commit message or a
+Perl Changes file, is read line by line: a list marker counts at any indent,
+with its continuation lines under the item text, and rules, boxed banners,
+tables and drawings are left alone. New text in it is written in the composer's
+plain style.
 
 A selector names a block by a path of `KIND:TEXT` steps, each searched inside
 the block the previous step found. `KIND` is `heading`, `head1` to `head6`,

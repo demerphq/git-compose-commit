@@ -42,6 +42,13 @@ fn subcommand_help(_command: &str) -> String {
     include_str!("../help/documents.txt").trim_end().to_owned()
 }
 
+fn known_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "md" | "markdown" | "mdown" | "mkd" | "txt" | "pod" | ""
+    )
+}
+
 /// A file read for editing, with line endings normalized to "\n".
 struct Loaded {
     path: PathBuf,
@@ -54,7 +61,11 @@ struct Loaded {
 }
 
 impl Loaded {
-    fn read(name: &str, format: Option<Format>) -> Result<Self, String> {
+    /// Without --format the extension decides. A file with no extension,
+    /// such as Changes or README, is plain text. Any other extension is
+    /// refused when `needs_format` is set; otherwise it is read as plain
+    /// text too, since the caller only edits whole lines or literal text.
+    fn read(name: &str, format: Option<Format>, needs_format: bool) -> Result<Self, String> {
         let path = PathBuf::from(name);
         let bytes = fs::read(&path).map_err(|error| format!("could not read {name}: {error}"))?;
         let mut src = String::from_utf8(bytes).map_err(|_| format!("{name} is not valid UTF-8"))?;
@@ -77,7 +88,10 @@ impl Loaded {
         let perl_source = matches!(extension.as_str(), "pm" | "pl" | "t" | "pmc");
         let plain = match format {
             Some(requested) => requested == Format::Plain,
-            None => extension == "txt",
+            None => {
+                matches!(extension.as_str(), "txt" | "")
+                    || !(known_extension(&extension) || perl_source)
+            }
         };
         let format = match format {
             Some(Format::Markdown) => DocFormat::Markdown,
@@ -86,9 +100,10 @@ impl Loaded {
             // separated by blank lines, and lists with markdown markers.
             Some(Format::Plain) => DocFormat::Markdown,
             None => match extension.as_str() {
-                "md" | "markdown" | "mdown" | "mkd" | "txt" => DocFormat::Markdown,
+                "md" | "markdown" | "mdown" | "mkd" | "txt" | "" => DocFormat::Markdown,
                 "pod" => DocFormat::Pod,
                 _ if perl_source => DocFormat::Pod,
+                _ if !needs_format => DocFormat::Markdown,
                 _ => {
                     return Err(format!(
                         "cannot tell the format of {name}; pass --format markdown, pod or plain"
@@ -328,8 +343,61 @@ fn takes_compose_value(arg: &OsStr) -> bool {
         || arg == OsStr::new("--compose-rand-seed")
 }
 
+/// One parsed edit: what to select, what to do, and its content.
+struct EditStep {
+    file: Option<String>,
+    selector: Option<String>,
+    lines: Option<String>,
+    expect: Option<String>,
+    raw_lines: Vec<String>,
+    destination: Option<String>,
+    action: Action,
+    subtree: bool,
+    compose_args: Vec<OsString>,
+    takes_content: bool,
+}
+
+impl EditStep {
+    /// Selectors, composed content and rewrapping need to know the file's
+    /// format. Line edits with raw content, deletes and moves to a line do
+    /// not, so they work on any file.
+    fn needs_format(&self) -> bool {
+        self.selector.is_some()
+            || self.action == Action::Reflow
+            || (self.takes_content && self.raw_lines.is_empty())
+            || self
+                .destination
+                .as_deref()
+                .is_some_and(|destination| !is_line_number(destination))
+    }
+}
+
+/// What a step produced: text to print, or changes to make.
+enum Outcome {
+    Show(String),
+    Splices(Vec<Splice>),
+}
+
+fn is_line_number(value: &str) -> bool {
+    value == "$" || (!value.is_empty() && value.chars().all(|ch| ch.is_ascii_digit()))
+}
+
 fn edit(args: &[OsString]) -> Result<ExitCode, String> {
     let mut common = Common::default();
+    let step = parse_edit(args, &mut common)?;
+    let file = step.file.clone().ok_or("edit requires a FILE")?;
+    if step.action == Action::Show && common.output.is_some() {
+        return Err("--show always prints to standard output".into());
+    }
+    let loaded = Loaded::read(&file, common.format, step.needs_format())?;
+    match run_edit(step, &common, &loaded)? {
+        Outcome::Show(text) => print(&text)?,
+        Outcome::Splices(splices) => common.finish(&loaded, &splices)?,
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String> {
     let mut file = None;
     let mut selector = None;
     let mut lines = None;
@@ -420,7 +488,6 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
             compose_args.push(raw.clone());
         }
     }
-    let file = file.ok_or("edit requires a FILE")?;
     if selector.is_some() == lines.is_some() {
         return Err("edit requires exactly one of --at SELECTOR or --lines A-B".into());
     }
@@ -464,10 +531,33 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
             "--lines takes --show, --replace, --before, --after, --delete or --reflow".into(),
         );
     }
-    if action == Action::Show && common.output.is_some() {
-        return Err("--show always prints to standard output".into());
-    }
-    let loaded = Loaded::read(&file, common.format)?;
+    Ok(EditStep {
+        file,
+        selector,
+        lines,
+        expect,
+        raw_lines,
+        destination,
+        action,
+        subtree,
+        compose_args,
+        takes_content,
+    })
+}
+
+fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome, String> {
+    let EditStep {
+        selector,
+        lines,
+        expect,
+        raw_lines,
+        destination,
+        action,
+        subtree,
+        compose_args,
+        takes_content,
+        ..
+    } = step;
     let doc = loaded.doc();
     let target = match (&selector, &lines) {
         (Some(selector), _) => Target::Block(doc.resolve(selector)?),
@@ -492,15 +582,13 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
             Target::Block(index) => delete(&doc, index).range,
             Target::Lines(ref span) => span.clone(),
         };
-        let splices = move_splices(
+        return Ok(Outcome::Splices(move_splices(
             &doc,
             &target,
             removed,
             &destination,
             action == Action::MoveBefore,
-        )?;
-        common.finish(&loaded, &splices)?;
-        return Ok(ExitCode::SUCCESS);
+        )?));
     }
     let width = resolve_width(common.width, &loaded.path)?;
     let parsed = if takes_content && raw_lines.is_empty() {
@@ -518,25 +606,24 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
     let ctx = render_ctx(&doc, width, charset, bullet);
     let target = match target {
         Target::Block(index) => index,
+        Target::Lines(span) if action == Action::Show => {
+            return Ok(Outcome::Show(loaded.restore(&doc.src[span])));
+        }
         Target::Lines(span) => {
             let content = match parsed {
                 Some(parsed) => Some(LineContent::Composed(parsed.sections)),
                 None if takes_content => Some(LineContent::Raw(raw_lines)),
                 None => None,
             };
-            let splices = match line_splices(&doc, span, action, content, &ctx)? {
-                Some(splices) => splices,
-                None => return Ok(ExitCode::SUCCESS),
-            };
-            common.finish(&loaded, &splices)?;
-            return Ok(ExitCode::SUCCESS);
+            return Ok(Outcome::Splices(line_splices(
+                &doc, span, action, content, &ctx,
+            )?));
         }
     };
     let splices = match action {
         Action::Show => {
             let range = doc.blocks[target].range.clone();
-            print(&loaded.restore(&doc.src[range]))?;
-            return Ok(ExitCode::SUCCESS);
+            return Ok(Outcome::Show(loaded.restore(&doc.src[range])));
         }
         Action::Delete => vec![delete(&doc, target)],
         Action::Done | Action::Todo => vec![mark(&doc, target, action == Action::Done)?],
@@ -546,8 +633,7 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
             plan(&doc, target, action, subtree, sections, &ctx)?
         }
     };
-    common.finish(&loaded, &splices)?;
-    Ok(ExitCode::SUCCESS)
+    Ok(Outcome::Splices(splices))
 }
 
 /// Move the selected block or lines next to a destination: a line number,
@@ -566,7 +652,7 @@ fn move_splices(
         Target::Block(index) => doc.blocks[*index].range.clone(),
         Target::Lines(span) => span.clone(),
     };
-    let is_line = destination == "$" || destination.chars().all(|ch| ch.is_ascii_digit());
+    let is_line = is_line_number(destination);
     let (place, dest_block) = if is_line {
         (line_span(src, destination)?, None)
     } else {
@@ -650,26 +736,21 @@ fn line_span(src: &str, value: &str) -> Result<Range<usize>, String> {
 }
 
 /// Edit whole lines, whatever blocks they cut through. New content is
-/// indented like the line it replaces or sits beside. None when the action
-/// printed its result instead.
+/// indented like the line it replaces or sits beside.
 fn line_splices(
     doc: &Doc,
     span: Range<usize>,
     action: Action,
     content: Option<LineContent>,
     ctx: &RenderCtx,
-) -> Result<Option<Vec<Splice>>, String> {
+) -> Result<Vec<Splice>, String> {
     let src = &doc.src;
     let mut content = content;
     let mut rendered = |at: usize| match content.take().expect("content was parsed") {
         LineContent::Composed(sections) => render_at_line(src, at, sections, ctx),
         LineContent::Raw(lines) => Ok(lines.iter().map(|line| format!("{line}\n")).collect()),
     };
-    Ok(Some(match action {
-        Action::Show => {
-            print(&src[span])?;
-            return Ok(None);
-        }
+    Ok(match action {
         Action::Delete => vec![Splice {
             range: span,
             text: String::new(),
@@ -689,7 +770,7 @@ fn line_splices(
             reflow_splices(doc, &prose_touching(doc, &[(first, last)]), ctx)?
         }
         _ => unreachable!("other actions were refused for --lines"),
-    }))
+    })
 }
 
 /// Render content indented like the line holding `at`, wrapped so the
@@ -1411,7 +1492,7 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     if chosen != 1 {
         return Err("reflow requires exactly one of --all, --lines A-B or --at SELECTOR".into());
     }
-    let loaded = Loaded::read(&file, common.format)?;
+    let loaded = Loaded::read(&file, common.format, true)?;
     let doc = loaded.doc();
     let width = resolve_width(common.width, &loaded.path)?;
     let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
@@ -1463,7 +1544,7 @@ fn check(args: &[OsString]) -> Result<ExitCode, String> {
     }
     let mut failed = false;
     for file in files {
-        let loaded = Loaded::read(&file, common.format)?;
+        let loaded = Loaded::read(&file, common.format, true)?;
         let doc = loaded.doc();
         let width = resolve_width(common.width, &loaded.path)?;
         for problem in check_doc(&doc, width) {
@@ -1573,8 +1654,41 @@ fn expand_tabs(line: &str) -> String {
     output
 }
 
+/// One parsed substitution.
+struct SubstituteStep {
+    file: Option<String>,
+    find: String,
+    with: String,
+    selector: Option<String>,
+    lines: Option<String>,
+    word: bool,
+    all: bool,
+    count: Option<usize>,
+    rewrap: bool,
+    /// Fill in $1 and ${name} in `with` from each match.
+    expand: bool,
+    pattern: regex::Regex,
+}
+
+impl SubstituteStep {
+    /// Plain text replacement works on any file; selectors and rewrapping
+    /// need its format.
+    fn needs_format(&self) -> bool {
+        self.selector.is_some() || self.rewrap
+    }
+}
+
 fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
     let mut common = Common::default();
+    let step = parse_substitute(args, &mut common)?;
+    let file = step.file.clone().ok_or("substitute requires a FILE")?;
+    let loaded = Loaded::read(&file, common.format, step.needs_format())?;
+    let splices = run_substitute(step, &common, &loaded)?;
+    common.finish(&loaded, &splices)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn parse_substitute(args: &[OsString], common: &mut Common) -> Result<SubstituteStep, String> {
     let mut file = None;
     let (mut find, mut with) = (None, None);
     let (mut selector, mut lines) = (None, None);
@@ -1625,7 +1739,6 @@ fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
             _ => return Err(format!("unknown substitute option '{arg}'")),
         }
     }
-    let file = file.ok_or("substitute requires a FILE")?;
     let find = find.ok_or("substitute requires --find TEXT")?;
     let with = with.ok_or("substitute requires --with TEXT; use --with '' to delete")?;
     if find.trim().is_empty() {
@@ -1652,14 +1765,46 @@ fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
         .case_insensitive(ignore_case)
         .build()
         .map_err(|error| format!("--find is not a valid pattern: {error}"))?;
-    let loaded = Loaded::read(&file, common.format)?;
+    Ok(SubstituteStep {
+        file,
+        find,
+        with,
+        selector,
+        lines,
+        word,
+        all,
+        count,
+        rewrap,
+        expand: regex,
+        pattern,
+    })
+}
+
+fn run_substitute(
+    step: SubstituteStep,
+    common: &Common,
+    loaded: &Loaded,
+) -> Result<Vec<Splice>, String> {
+    let SubstituteStep {
+        find,
+        with,
+        selector,
+        lines,
+        word,
+        all,
+        count,
+        rewrap,
+        expand,
+        pattern,
+        ..
+    } = step;
     let doc = loaded.doc();
     let scope = match (&selector, &lines) {
         (Some(selector), _) => doc.blocks[doc.resolve(selector)?].range.clone(),
         (_, Some(lines)) => line_span(&doc.src, lines)?,
         _ => 0..doc.src.len(),
     };
-    let found = find_matches(&doc.src, scope, &pattern, word, &with, regex);
+    let found = find_matches(&doc.src, scope, &pattern, word, &with, expand);
     let wanted = match (count, all) {
         (Some(n), _) => Some(n),
         (None, true) => None,
@@ -1691,10 +1836,9 @@ fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
     if rewrap {
         let width = resolve_width(common.width, &loaded.path)?;
         let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
-        splices = rewrap_replaced(&loaded, splices, &ctx)?;
+        splices = rewrap_replaced(loaded, splices, &ctx)?;
     }
-    common.finish(&loaded, &splices)?;
-    Ok(ExitCode::SUCCESS)
+    Ok(splices)
 }
 
 /// Non-overlapping matches of `pattern` inside `scope`, each with its
@@ -1825,7 +1969,7 @@ mod tests {
         let occupied = dir.join(format!(".doc.md.{pid}-0.tmp"));
         fs::write(&occupied, "Other file\n").unwrap();
 
-        let loaded = Loaded::read(target.to_str().unwrap(), None).unwrap();
+        let loaded = Loaded::read(target.to_str().unwrap(), None, true).unwrap();
         let result = loaded.write("New text\n");
         let updated = fs::read_to_string(target);
         let untouched = fs::read_to_string(occupied);
