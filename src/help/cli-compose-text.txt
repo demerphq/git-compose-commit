@@ -1,28 +1,26 @@
-cli-compose-text - build formatted text without invoking Git
+cli-compose-text - compose text, and edit text, markdown and POD files
 
-Usage: cli-compose-text [MESSAGE OPTIONS] [--output FILE | --stdout]
-       cli-compose-text edit|substitute|sub|batch|check|reflow ...
+Usage: cli-compose-text COMMAND [OPTIONS]
+       cli-compose-text [MESSAGE OPTIONS]    (short for compose)
 
-Writes the composed text to standard output by default. --output FILE writes
-to a file instead; --stdout makes the default explicit. Git options and paths
-are not accepted. Use git-compose-commit when you want to create a commit.
+Commands:
+  compose     Build formatted text without invoking Git; print or write it
+  edit        Change one block or range of lines in a file
+  substitute  Replace text or pattern matches in one or more files
+  sub         Replace FIND with WITH in every file git tracks
+  batch       Apply several edits and substitutions to a file in one write
+  reflow      Rewrap paragraphs and list items
+  check       Report lines past the margin
 
-Example:
-  cli-compose-text --subject 'Refresh cache' --text 'Update readers.'
+Run cli-compose-text COMMAND --help for a command's options. The file
+commands share one page, also shown by --help=documents. Message options are
+described by --help=formats and --help=TOPIC; git-compose-commit --help has
+the complete guide. Use git-compose-commit to create a commit.
 
-Message options include --subject, --text, --detail, --line, --field, --note,
---warning, --wrap-width, tables, lists, footers, charts, flowcharts and bubbles.
-Use --charset=unicode to opt into Unicode for tables and simple charts.
-Use --help=TOPIC for the shared reference and examples (which show the Git
-wrapper), or git-compose-commit --help for the complete guide.
-
-Only cli-compose-text accepts --format=plain|markdown|pod, --heading
-LEVEL:TEXT, --code TEXT, --code-file PATH, --code-lang LANG and
---wrap-width 0 (no wrapping). See --help=formats.
-
-The edit, substitute, sub, batch, check and reflow commands change text,
-markdown and POD files in place, touching only the lines they select. See
---help=documents.
+Examples:
+  cli-compose-text compose --text 'Update readers.' --output NOTE.txt
+  cli-compose-text edit Changes --lines 14-15 --delete
+  cli-compose-text sub Foo::Bar Foo::Baz --diff
 
 Agent skills: --agent-usage-list-skills and --agent-usage-show-skill=NAME
 Add --agent-usage-output-dir=DIR to synchronize NAME or ALL in DIR.

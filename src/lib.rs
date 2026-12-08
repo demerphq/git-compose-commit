@@ -4280,15 +4280,25 @@ fn run_inner() -> Result<ExitCode, String> {
 }
 
 fn run_compose_text_inner() -> Result<ExitCode, String> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
     if let Some(result) = agent_usage::handle(&args) {
         result?;
         return Ok(ExitCode::SUCCESS);
     }
+    // compose is the default command, so the word itself is optional.
+    let compose = args.first().is_some_and(|arg| arg == "compose");
+    if compose {
+        args.remove(0);
+    }
     if args.len() == 1 {
         match args[0].to_str() {
             Some("-h" | "--help" | "--help=short" | "--help=long" | "--man") => {
-                println!("{}", include_str!("help/cli-compose-text.txt").trim_end());
+                let help = if compose {
+                    include_str!("help/compose.txt")
+                } else {
+                    include_str!("help/cli-compose-text.txt")
+                };
+                println!("{}", help.trim_end());
                 return Ok(ExitCode::SUCCESS);
             }
             Some("--version") => {
@@ -4318,9 +4328,19 @@ fn run_compose_text_inner() -> Result<ExitCode, String> {
     if let Some(command) = args
         .first()
         .and_then(|arg| arg.to_str())
-        .filter(|arg| document::cli::SUBCOMMANDS.contains(arg))
+        .filter(|arg| !compose && document::cli::SUBCOMMANDS.contains(arg))
     {
         return document::cli::run(command, &args[1..]);
+    }
+    if let Some(word) = args
+        .first()
+        .and_then(|arg| arg.to_str())
+        .filter(|arg| !compose && !arg.starts_with('-'))
+    {
+        return Err(format!(
+            "unknown command '{word}'; commands are compose, {}",
+            document::cli::SUBCOMMANDS.join(", ")
+        ));
     }
     let (target, args) = extract_output_option(args)?;
     let (message, git_args) = compose_for(args, Tool::Text)?;
@@ -4346,10 +4366,17 @@ pub fn run_compose_text() -> ExitCode {
         Ok(code) => code,
         Err(error) => {
             eprintln!("cli-compose-text: {error}");
-            // The file commands have their own help page.
-            let command = env::args()
-                .nth(1)
-                .filter(|arg| document::cli::SUBCOMMANDS.contains(&arg.as_str()));
+            // Point at the help for the command that failed. Options alone
+            // mean compose.
+            let command = env::args().nth(1).and_then(|arg| {
+                if arg == "compose" || document::cli::SUBCOMMANDS.contains(&arg.as_str()) {
+                    Some(arg)
+                } else if arg.starts_with('-') {
+                    Some("compose".to_owned())
+                } else {
+                    None
+                }
+            });
             match command {
                 Some(command) => {
                     eprintln!("Try 'cli-compose-text {command} --help' for details.")

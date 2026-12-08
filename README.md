@@ -36,10 +36,12 @@ validation.
 Fixes: #123
 ```
 
-`cli-compose-text` writes to stdout by default; use `--output FILE` to write a
-file. It never invokes Git. To create an authorized commit, use the same
-message options with `git-compose-commit`, adding any Git options you need.
-The wrapper also retains its `--stdout` and `--output` preview modes.
+`cli-compose-text compose` writes to stdout by default; use `--output FILE` to
+write a file. `compose` is the default command, so the word may be left out when
+the first argument is an option, as in the example above. It never invokes Git.
+To create an authorized commit, use the same message options with
+`git-compose-commit`, adding any Git options you need. The wrapper also retains
+its `--stdout` and `--output` preview modes.
 
 `cli-compose-text` can also write markdown or POD with `--format`, and its
 `edit`, `substitute`, `sub`, `batch`, `check` and `reflow` commands change one
@@ -109,7 +111,8 @@ respect project conventions and do not authorize commits by themselves.
 - [Complete usage reference and examples](docs/reference.md)
 - [Agent integration and skill export convention](docs/agents.md)
 - [Release preparation](docs/releasing.md)
-- `cli-compose-text --help` for the text-only interface.
+- `cli-compose-text --help` for its commands, and
+  `cli-compose-text COMMAND --help` for each one.
 - `git-compose-commit -h` for a quick synopsis; `--help` or `--man` for the
   full guide; `--help=TOPIC` for a focused guide such as `--help=flowcharts`.
 

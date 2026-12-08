@@ -2,14 +2,15 @@
 name: cli-compose-text
 description: Compose structured, wrapped text from command-line arguments without invoking Git.
 metadata:
-  version: "2"
+  version: "3"
 ---
 
 # Compose structured text
 
-Use cli-compose-text to build text from arguments for a file, a terminal, or
-another tool. It writes to stdout by default; --output FILE writes a file.
-Use --help=TOPIC for focused syntax and examples, and choose specialized
+Use cli-compose-text compose to build text from arguments for a file, a
+terminal, or another tool; compose is the default command, so cli-compose-text
+--text ... works too. It writes to stdout by default; --output FILE writes a
+file. Use --help=TOPIC for focused syntax and examples, and choose specialized
 cli-compose skills when a table, list, chart, or other feature fits.
 
 For a markdown or POD document, add --format=markdown or --format=pod, use

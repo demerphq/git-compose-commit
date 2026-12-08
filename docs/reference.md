@@ -105,9 +105,12 @@ Unknown settings and invalid values in the config file are errors.
 
 ## Compose a message
 
-The subject is always the first line, wherever `--subject` appears in the
-arguments. Other message sections appear in argument order, separated by
-blank lines.
+`cli-compose-text compose` takes these options and prints the text, or writes it
+with `--output FILE`. `compose` is the default command, so
+`cli-compose-text --text ...` means the same, and the examples below leave it
+out. `git-compose-commit` takes the same options. The subject is always the
+first line, wherever `--subject` appears in the arguments. Other message
+sections appear in argument order, separated by blank lines.
 
 | Option | Output |
 | --- | --- |

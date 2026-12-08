@@ -994,3 +994,22 @@ fn lines_and_raw_content_work_everywhere() {
     let output = dir.run(&["edit", "Changes"]);
     assert!(String::from_utf8_lossy(&output.stderr).contains("Try 'cli-compose-text edit --help'"));
 }
+
+#[test]
+fn compose_is_the_default_command() {
+    let dir = Scratch::new();
+    let verb = dir.ok(&["compose", "--text", "Hello  there."]);
+    assert_eq!(verb, "Hello there.\n");
+    assert_eq!(dir.ok(&["--text", "Hello  there."]), verb);
+    assert!(dir.ok(&["--help"]).contains("Commands:\n  compose"));
+    assert!(dir
+        .ok(&["compose", "--help"])
+        .starts_with("cli-compose-text compose"));
+    let error = dir.fails(&["edti", "x"]);
+    assert!(error.contains("unknown command 'edti'"), "{error}");
+    let error = dir.fails(&["--bogus"]);
+    assert!(
+        error.contains("Try 'cli-compose-text compose --help'"),
+        "{error}"
+    );
+}
