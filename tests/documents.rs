@@ -803,3 +803,50 @@ fn format_is_needed_only_for_structure() {
     ]);
     assert!(error.contains("cannot tell the format"), "{error}");
 }
+
+#[test]
+fn sub_replaces_across_tracked_files() {
+    let dir = Scratch::new();
+    fs::create_dir(dir.0.join("lib")).unwrap();
+    dir.write("lib/A.pm", "use Foo::Bar;\nFoo::Bar->new;\n");
+    dir.write("notes.md", "The Foo::Bar\nmodule.\n");
+    dir.write("other.txt", "nothing\n");
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(args)
+            .current_dir(&dir.0)
+            .env("HOME", &dir.0)
+            .status()
+            .expect("run git");
+        assert!(status.success());
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    dir.write("untracked.txt", "Foo::Bar\n");
+    let error = dir.fails(&["sub", "Foo::Bar", "X", "--count", "2"]);
+    assert!(error.contains("matches 3 times, not 2"), "{error}");
+    assert!(error.contains("lib/A.pm: 2"), "{error}");
+    let output = dir.run(&["sub", "--regex", r"Foo::(\w+)", "Qux::$1"]);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "lib/A.pm: 2 replaced\nnotes.md: 1 replaced\n"
+    );
+    assert_eq!(dir.read("lib/A.pm"), "use Qux::Bar;\nQux::Bar->new;\n");
+    assert_eq!(dir.read("notes.md"), "The Qux::Bar\nmodule.\n");
+    // Untracked files are searched only when named.
+    assert_eq!(dir.read("untracked.txt"), "Foo::Bar\n");
+    dir.ok(&["sub", "Foo::Bar", "Baz", "untracked.txt"]);
+    assert_eq!(dir.read("untracked.txt"), "Baz\n");
+    // Several explicit files replace every match without --git.
+    dir.ok(&[
+        "substitute",
+        "lib/A.pm",
+        "notes.md",
+        "--find",
+        "Qux",
+        "--with",
+        "Q",
+    ]);
+    assert_eq!(dir.read("notes.md"), "The Q::Bar\nmodule.\n");
+}

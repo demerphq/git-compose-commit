@@ -823,6 +823,20 @@ cli-compose-text substitute Changes --find 'configure-time AR' \
   --with 'configure-time AR and RANLIB' --reflow
 ```
 
+Given several files, or `--git`, `substitute` replaces every match in each, and
+`--count N` checks the total. `--git` searches the files git tracks under the
+paths given, or under the current directory; a file named outright is searched
+even when untracked. Binary files and files without a match are skipped, every
+file is searched before any is written, and each changed file is reported on
+standard error. `--reflow` rewraps only files whose format is known.
+`sub FIND WITH [PATH...]` is short for
+`substitute --find FIND --with WITH --git`, the equivalent of
+`git grep -l FIND | xargs perl -pi -e s/FIND/WITH/g`:
+
+```sh
+cli-compose-text sub --regex 'Foo::(\w+)' 'Qux::$1' lib t
+```
+
 `check` reports prose lines past the margin and exits with status 1 when it
 finds any. It skips code, tables and HTML, and reports a single long word or
 a long heading as a note only. For POD it applies podcheck's rule for verbatim

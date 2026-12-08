@@ -2,7 +2,7 @@
 name: cli-compose-documents
 description: Edit one heading, item, paragraph, line range or phrase of a text, markdown or POD file, check widths, or rewrap prose.
 metadata:
-  version: "2"
+  version: "3"
 ---
 
 # Edit markdown and POD files
@@ -25,6 +25,10 @@ selector. Use cli-compose-text substitute FILE --find TEXT --with TEXT to
 change a phrase even where it was wrapped, or add --regex for a pattern with
 $1 groups; it requires exactly one match unless --all or --count N is given,
 and --reflow rewraps the changed paragraphs.
+
+To rename something across a repository, use cli-compose-text sub FIND WITH
+[PATH...], which replaces every match in the files git tracks; review with
+--diff first.
 
 Use cli-compose-text check FILE to find prose lines past the margin, and for
 POD the verbatim lines podcheck rejects. Use reflow with --lines or --at

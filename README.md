@@ -42,9 +42,9 @@ message options with `git-compose-commit`, adding any Git options you need.
 The wrapper also retains its `--stdout` and `--output` preview modes.
 
 `cli-compose-text` can also write markdown or POD with `--format`, and its
-`edit`, `substitute`, `check` and `reflow` commands change one heading, list
-item, paragraph, range of lines or phrase in an existing text, markdown or POD
-file without touching the rest:
+`edit`, `substitute`, `sub`, `check` and `reflow` commands change one heading,
+list item, paragraph, range of lines or phrase in an existing text, markdown or
+POD file without touching the rest:
 
 ```sh
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \

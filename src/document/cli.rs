@@ -22,7 +22,7 @@ const POD_VERBATIM_LIMIT: usize = 78;
 /// podcheck's base indent for verbatim text.
 const POD_BASE_INDENT: usize = 4;
 
-pub(crate) const SUBCOMMANDS: &[&str] = &["edit", "check", "reflow", "substitute"];
+pub(crate) const SUBCOMMANDS: &[&str] = &["edit", "check", "reflow", "substitute", "sub"];
 
 pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> {
     if args.len() == 1 && matches!(args[0].to_str(), Some("-h" | "--help")) {
@@ -34,6 +34,7 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> 
         "check" => check(args),
         "reflow" => reflow(args),
         "substitute" => substitute(args),
+        "sub" => sub(args),
         _ => unreachable!(),
     }
 }
@@ -1655,8 +1656,13 @@ fn expand_tabs(line: &str) -> String {
 }
 
 /// One parsed substitution.
+#[derive(Clone)]
 struct SubstituteStep {
-    file: Option<String>,
+    files: Vec<String>,
+    /// Search the files git tracks, limited to `files` as pathspecs.
+    git: bool,
+    /// Several files are searched: one without a match is not an error.
+    quiet_none: bool,
     find: String,
     with: String,
     selector: Option<String>,
@@ -1681,15 +1687,174 @@ impl SubstituteStep {
 fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
     let mut common = Common::default();
     let step = parse_substitute(args, &mut common)?;
-    let file = step.file.clone().ok_or("substitute requires a FILE")?;
+    if step.git || step.files.len() > 1 {
+        return substitute_many(step, &common);
+    }
+    let file = step
+        .files
+        .first()
+        .cloned()
+        .ok_or("substitute requires a FILE, several files, or --git")?;
     let loaded = Loaded::read(&file, common.format, step.needs_format())?;
-    let splices = run_substitute(step, &common, &loaded)?;
+    let (splices, _) = run_substitute(step, &common, &loaded)?;
     common.finish(&loaded, &splices)?;
     Ok(ExitCode::SUCCESS)
 }
 
+/// `sub FIND WITH [PATH...]`: replace every match in the files git tracks
+/// under PATH, or under the current directory.
+fn sub(args: &[OsString]) -> Result<ExitCode, String> {
+    // Options may come anywhere; the first two other words are FIND and
+    // WITH, and the rest are paths. After --, every word is positional.
+    const VALUED: &[&str] = &["--count", "--format", "--wrap-width", "--at", "--lines"];
+    let mut options: Vec<OsString> = Vec::new();
+    let mut words: Vec<OsString> = Vec::new();
+    let mut iter = args.iter();
+    let mut positional_only = false;
+    while let Some(arg) = iter.next() {
+        let name = arg.to_str().unwrap_or("");
+        if positional_only || !name.starts_with('-') || name == "-" {
+            words.push(arg.clone());
+        } else if name == "--" {
+            positional_only = true;
+        } else {
+            options.push(arg.clone());
+            if VALUED.contains(&name) {
+                options.extend(iter.next().cloned());
+            }
+        }
+    }
+    if words.len() < 2 {
+        return Err("sub requires FIND and WITH, then optional paths".into());
+    }
+    let mut expanded: Vec<OsString> = vec![
+        "--find".into(),
+        words[0].clone(),
+        "--with".into(),
+        words[1].clone(),
+        "--git".into(),
+    ];
+    expanded.extend(options);
+    expanded.extend(words[2..].iter().cloned());
+    substitute(&expanded)
+}
+
+/// Replace every match across several files. Every file is searched and
+/// its changes worked out before any file is written, so a bad pattern or
+/// a failed --count changes nothing.
+fn substitute_many(step: SubstituteStep, common: &Common) -> Result<ExitCode, String> {
+    if step.selector.is_some() || step.lines.is_some() {
+        return Err("--at and --lines take a single file".into());
+    }
+    if common.output == Some(Output::Stdout) {
+        return Err("--stdout takes a single file; use --diff to review changes to several".into());
+    }
+    let files = if step.git {
+        git_files(&step.files)?
+    } else {
+        step.files.clone()
+    };
+    let mut changes = Vec::new();
+    for file in &files {
+        let source = match fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(_) if step.git => continue,
+            Err(error) => return Err(format!("could not read {file}: {error}")),
+        };
+        // Binary files are left alone, as git grep does by default.
+        let Ok(source) = String::from_utf8(source) else {
+            continue;
+        };
+        if source.contains('\0') || !step.pattern.is_match(&source) {
+            continue;
+        }
+        // Rewrap only files whose format is known; code is never reflowed.
+        let (loaded, rewrap) = match Loaded::read(file, common.format, true) {
+            Ok(loaded) => (loaded, step.rewrap),
+            Err(_) => (Loaded::read(file, common.format, false)?, false),
+        };
+        let per_file = SubstituteStep {
+            files: Vec::new(),
+            git: false,
+            quiet_none: true,
+            all: true,
+            count: None,
+            rewrap,
+            ..step.clone()
+        };
+        let (splices, matches) = run_substitute(per_file, common, &loaded)
+            .map_err(|error| format!("{file}: {error}"))?;
+        if matches > 0 {
+            changes.push((loaded, splices, matches));
+        }
+    }
+    let total: usize = changes.iter().map(|(_, _, matches)| matches).sum();
+    if total == 0 {
+        return Err(format!(
+            "no match for '{}' in {} files",
+            step.find,
+            files.len()
+        ));
+    }
+    if let Some(wanted) = step.count {
+        if wanted != total {
+            let mut message = format!("'{}' matches {total} times, not {wanted}:", step.find);
+            for (loaded, _, matches) in &changes {
+                message.push_str(&format!("\n  {}: {matches}", loaded.name));
+            }
+            return Err(message);
+        }
+    }
+    for (loaded, splices, _) in &changes {
+        common.finish(loaded, splices)?;
+    }
+    if common.output.is_none() {
+        for (loaded, _, matches) in &changes {
+            eprintln!("{}: {matches} replaced", loaded.name);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Files git tracks under the pathspecs, or under the current directory.
+/// A named file is used even when git does not track it. Symlinks and
+/// submodules are skipped.
+fn git_files(pathspecs: &[String]) -> Result<Vec<String>, String> {
+    let (mut files, specs): (Vec<String>, Vec<String>) = pathspecs
+        .iter()
+        .cloned()
+        .partition(|path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()));
+    if specs.is_empty() && !files.is_empty() {
+        return Ok(files);
+    }
+    let output = std::process::Command::new("git")
+        .args(["ls-files", "-z", "--"])
+        .args(&specs)
+        .output()
+        .map_err(|error| format!("could not run git ls-files: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git ls-files failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    for name in output.stdout.split(|byte| *byte == 0) {
+        let Ok(name) = std::str::from_utf8(name) else {
+            continue;
+        };
+        if !name.is_empty()
+            && fs::symlink_metadata(name).is_ok_and(|meta| meta.is_file())
+            && !files.iter().any(|file| file == name)
+        {
+            files.push(name.to_owned());
+        }
+    }
+    Ok(files)
+}
+
 fn parse_substitute(args: &[OsString], common: &mut Common) -> Result<SubstituteStep, String> {
-    let mut file = None;
+    let mut files = Vec::new();
+    let mut git = false;
     let (mut find, mut with) = (None, None);
     let (mut selector, mut lines) = (None, None);
     let (mut exact, mut word, mut all, mut rewrap) = (false, false, false, false);
@@ -1735,7 +1900,8 @@ fn parse_substitute(args: &[OsString], common: &mut Common) -> Result<Substitute
             "--word" => word = true,
             "--all" => all = true,
             "--reflow" => rewrap = true,
-            _ if !arg.starts_with('-') && file.is_none() => file = Some(arg),
+            "--git" => git = true,
+            _ if !arg.starts_with('-') => files.push(arg),
             _ => return Err(format!("unknown substitute option '{arg}'")),
         }
     }
@@ -1766,7 +1932,9 @@ fn parse_substitute(args: &[OsString], common: &mut Common) -> Result<Substitute
         .build()
         .map_err(|error| format!("--find is not a valid pattern: {error}"))?;
     Ok(SubstituteStep {
-        file,
+        files,
+        git,
+        quiet_none: false,
         find,
         with,
         selector,
@@ -1780,12 +1948,14 @@ fn parse_substitute(args: &[OsString], common: &mut Common) -> Result<Substitute
     })
 }
 
+/// The splices for one file, and how many matches they replace.
 fn run_substitute(
     step: SubstituteStep,
     common: &Common,
     loaded: &Loaded,
-) -> Result<Vec<Splice>, String> {
+) -> Result<(Vec<Splice>, usize), String> {
     let SubstituteStep {
+        quiet_none,
         find,
         with,
         selector,
@@ -1810,6 +1980,10 @@ fn run_substitute(
         (None, true) => None,
         (None, false) => Some(1),
     };
+    if found.is_empty() && quiet_none {
+        return Ok((Vec::new(), 0));
+    }
+    let matches = found.len();
     if found.is_empty() || wanted.is_some_and(|n| n != found.len()) {
         let found: Vec<Range<usize>> = found.iter().map(|splice| splice.range.clone()).collect();
         let mut message = match found.len() {
@@ -1838,7 +2012,7 @@ fn run_substitute(
         let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
         splices = rewrap_replaced(loaded, splices, &ctx)?;
     }
-    Ok(splices)
+    Ok((splices, matches))
 }
 
 /// Non-overlapping matches of `pattern` inside `scope`, each with its

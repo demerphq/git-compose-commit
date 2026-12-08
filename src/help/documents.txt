@@ -1,8 +1,10 @@
-cli-compose-text edit, substitute, check and reflow - change text files
+cli-compose-text edit, substitute, sub, check and reflow - change files
 
 Usage: cli-compose-text edit FILE (--at SELECTOR | --lines A-B) ACTION
                              [OPTIONS] [CONTENT]
-       cli-compose-text substitute FILE --find TEXT --with TEXT [OPTIONS]
+       cli-compose-text substitute (FILE... | --git [PATH...]) --find TEXT
+                               --with TEXT [OPTIONS]
+       cli-compose-text sub FIND WITH [PATH...] [OPTIONS]
        cli-compose-text check [OPTIONS] FILE...
        cli-compose-text reflow FILE (--all | --lines A-B | --at SELECTOR)
                                [OPTIONS]
@@ -96,11 +98,32 @@ SUBSTITUTE
   --ignore-case   Match letters in either case
   --at SELECTOR   Search only inside one block
   --lines A-B     Search only these lines
+  --git           Search the files git tracks under the paths given as
+                  FILE, or under the current directory; a named file
+                  is searched even when git does not track it
   --reflow        Rewrap the paragraphs and items the replacements changed
 
   Example:
     cli-compose-text substitute Changes --find 'configure-time AR' \
       --with 'configure-time AR and RANLIB' --reflow
+
+  With several files, or --git, every match is replaced, --count N checks
+  the total, and binary files and files without a match are skipped.
+  Every file is searched before any is written, then each changed file
+  is reported on standard error. --at, --lines and --stdout take a single
+  file; --reflow rewraps only files whose format is known.
+
+SUB
+
+  sub FIND WITH [PATH...] is short for substitute --find FIND --with WITH
+  --git [PATH...]: it replaces every match in the files git tracks, like
+  git grep -l FIND | xargs perl -pi -e 's/FIND/WITH/g'. Options may go
+  anywhere; the first two other words are FIND and WITH. Use -- before
+  FIND when it starts with a dash.
+
+  Examples:
+    cli-compose-text sub Foo::Bar Foo::Baz --diff
+    cli-compose-text sub --regex 'Foo::(\w+)' 'Qux::$1' lib t
 
 CHECK
 
