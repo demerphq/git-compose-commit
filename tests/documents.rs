@@ -601,15 +601,13 @@ fn edit_lines_refuses_stale_or_bad_ranges() {
     let error = dir.fails(&[
         "edit",
         "Changes",
-        "--format",
-        "plain",
-        "--at",
-        "item:Fix the second",
-        "--after",
+        "--lines",
+        "2,4",
+        "--replace",
         "--raw",
         "x",
     ]);
-    assert!(error.contains("--raw works with --lines"), "{error}");
+    assert!(error.contains("several --lines ranges"), "{error}");
     assert_eq!(dir.read("Changes"), ENTRIES);
 }
 
@@ -918,4 +916,81 @@ fn sub_replaces_across_tracked_files() {
         "Q",
     ]);
     assert_eq!(dir.read("notes.md"), "The Q::Bar\nmodule.\n");
+}
+
+#[test]
+fn lines_and_raw_content_work_everywhere() {
+    let dir = Scratch::new();
+    dir.write("Changes", ENTRIES);
+    // One --lines syntax: lists, $ and merged neighbours.
+    assert_eq!(
+        dir.ok(&["edit", "Changes", "--lines", "1,6-$", "--show"]),
+        "1.02\n1.01\n    * Initial release.\n"
+    );
+    dir.ok(&["edit", "Changes", "--lines", "5,4,7", "--delete"]);
+    assert_eq!(
+        dir.read("Changes"),
+        "1.02\n    * Fix the first thing that went\n      wrong.\n1.01\n"
+    );
+    dir.write("Changes", ENTRIES);
+    assert_eq!(
+        dir.ok(&[
+            "substitute",
+            "Changes",
+            "--lines",
+            "1-2,6-$",
+            "--find",
+            "1",
+            "--with",
+            "9",
+            "--all",
+            "--stdout"
+        ]),
+        ENTRIES.replace("1.02", "9.02").replace("1.01", "9.09")
+    );
+    // Raw content from a file replaces a selected block exactly.
+    dir.write("entry", "    * Replaced\n      exactly.");
+    dir.ok(&[
+        "edit",
+        "Changes",
+        "--at",
+        "item:Fix the second",
+        "--replace",
+        "--raw-file",
+        "entry",
+    ]);
+    assert_eq!(
+        dir.read("Changes"),
+        ENTRIES.replace(
+            "    * Fix the second.\n",
+            "    * Replaced\n      exactly.\n"
+        )
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
+        .args([
+            "edit",
+            "Changes",
+            "--lines",
+            "$",
+            "--after",
+            "--raw-file",
+            "-",
+        ])
+        .current_dir(&dir.0)
+        .env("HOME", &dir.0)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            child.stdin.take().unwrap().write_all(b"\n1.00\n")?;
+            child.wait_with_output()
+        })
+        .expect("run with stdin");
+    assert!(output.status.success());
+    assert!(dir
+        .read("Changes")
+        .ends_with("    * Initial release.\n\n1.00\n"));
+    // Errors from a file command point at its own help.
+    let output = dir.run(&["edit", "Changes"]);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Try 'cli-compose-text edit --help'"));
 }

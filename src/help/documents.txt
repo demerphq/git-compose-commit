@@ -59,13 +59,21 @@ EDIT
               selector. A block placed beside a block is spaced like its
               neighbours; lines move exactly as they are.
 
-  --lines A-B picks whole lines instead of a block: 7, 10-20, or 30-$ where $
-  is the last line. It takes --show, --replace, --before, --after, --delete
-  and --reflow, and the moves, whatever blocks the lines cut through. Composed
-  content is indented like the first line replaced, or the line it is placed
-  beside, and wrapped to fit. --raw TEXT writes a line exactly as given;
-  repeat it for more lines. --raw works only with --lines and not with other
-  content.
+  --lines A-B picks whole lines instead of a block: 7, 10-20, 30-$ where $ is
+  the last line, or a list such as 1-3,9, as it does in every command. One
+  range takes --show, --replace, --before, --after, --delete, --reflow and
+  the moves, whatever blocks the lines cut through; several take --show,
+  --delete and --reflow. Composed content is indented like the first line
+  replaced, or the line it is placed beside, and wrapped to fit.
+
+  --raw TEXT       Write TEXT and a newline exactly as given; repeat it for
+                   more lines
+  --raw-file PATH  Write the contents of PATH, or standard input for -,
+                   exactly as given
+
+  Raw content takes --replace, --before and --after, and cannot be mixed
+  with composed content. With --at, --replace swaps the whole block,
+  nested content included, and no spacing is added around it.
 
   --expect TEXT  Fail unless the selected block or lines contain TEXT,
                  compared with whitespace collapsed. Line numbers go stale
@@ -98,7 +106,7 @@ SUBSTITUTE
                   each line, and --with fills in $1 or ${name} from it
   --ignore-case   Match letters in either case
   --at SELECTOR   Search only inside one block
-  --lines A-B     Search only these lines
+  --lines A-B     Search only these lines; ranges as for edit
   --git           Search the files git tracks under the paths given as
                   FILE, or under the current directory; a named file
                   is searched even when git does not track it
@@ -159,8 +167,8 @@ REFLOW
   headings and paragraphs with hard line breaks alone.
 
   --all           Rewrap every paragraph in the file
-  --lines A-B     Rewrap paragraphs touching these lines; separate several
-                  ranges with commas, as in 10-20,40-42
+  --lines A-B     Rewrap paragraphs touching these lines; ranges as for
+                  edit, such as 10-20,40-$
   --at SELECTOR   Rewrap the prose inside one block
 
   A change that would alter what a formatter makes of the file is left out

@@ -351,7 +351,8 @@ struct EditStep {
     selector: Option<String>,
     lines: Option<String>,
     expect: Option<String>,
-    raw_lines: Vec<String>,
+    /// Raw content, each piece ending in a newline.
+    raw: Vec<String>,
     destination: Option<String>,
     action: Action,
     subtree: bool,
@@ -366,7 +367,7 @@ impl EditStep {
     fn needs_format(&self) -> bool {
         self.selector.is_some()
             || self.action == Action::Reflow
-            || (self.takes_content && self.raw_lines.is_empty())
+            || (self.takes_content && self.raw.is_empty())
             || self
                 .destination
                 .as_deref()
@@ -404,7 +405,7 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
     let mut selector = None;
     let mut lines = None;
     let mut expect = None;
-    let mut raw_lines: Vec<String> = Vec::new();
+    let mut raw_content: Vec<String> = Vec::new();
     let mut destination = None;
     let mut action = None;
     let mut subtree = false;
@@ -475,10 +476,20 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
                 None => text(iter.next().ok_or("--lines requires A-B")?, "--lines")?,
             });
         } else if arg == "--raw" || arg.starts_with("--raw=") {
-            raw_lines.push(match arg.strip_prefix("--raw=") {
+            let line = match arg.strip_prefix("--raw=") {
                 Some(value) => value.to_owned(),
                 None => text(iter.next().ok_or("--raw requires TEXT")?, "--raw")?,
-            });
+            };
+            raw_content.push(format!("{line}\n"));
+        } else if arg == "--raw-file" || arg.starts_with("--raw-file=") {
+            let path = match arg.strip_prefix("--raw-file=") {
+                Some(value) => value.to_owned(),
+                None => text(
+                    iter.next().ok_or("--raw-file requires PATH or -")?,
+                    "--raw-file",
+                )?,
+            };
+            raw_content.push(read_raw(&path)?);
         } else if arg == "--expect" || arg.starts_with("--expect=") {
             expect = Some(match arg.strip_prefix("--expect=") {
                 Some(value) => value.to_owned(),
@@ -500,12 +511,11 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
         action,
         Action::Replace | Action::Before | Action::After | Action::Append
     );
-    if !raw_lines.is_empty() {
-        if selector.is_some() {
-            return Err("--raw works with --lines; use --text or --line with --at".into());
-        }
-        if !takes_content {
-            return Err("--raw is content for --replace, --before or --after".into());
+    if !raw_content.is_empty() {
+        if !matches!(action, Action::Replace | Action::Before | Action::After) {
+            return Err(
+                "--raw and --raw-file are content for --replace, --before or --after".into(),
+            );
         }
         if let Some(arg) = compose_args.first() {
             return Err(format!(
@@ -514,7 +524,7 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
             ));
         }
     }
-    if takes_content && compose_args.is_empty() && raw_lines.is_empty() {
+    if takes_content && compose_args.is_empty() && raw_content.is_empty() {
         return Err("this action needs content, such as --text or --list-item".into());
     }
     if !takes_content && !compose_args.is_empty() {
@@ -538,7 +548,7 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
         selector,
         lines,
         expect,
-        raw_lines,
+        raw: raw_content,
         destination,
         action,
         subtree,
@@ -552,7 +562,7 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
         selector,
         lines,
         expect,
-        raw_lines,
+        raw,
         destination,
         action,
         subtree,
@@ -563,26 +573,32 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
     let doc = loaded.doc();
     let target = match (&selector, &lines) {
         (Some(selector), _) => Target::Block(doc.resolve(selector)?),
-        (None, Some(lines)) => Target::Lines(line_span(&doc.src, lines)?),
+        (None, Some(lines)) => Target::Lines(line_ranges(&doc.src, lines)?),
         _ => unreachable!("one target was checked above"),
     };
-    let selected = match &target {
-        Target::Block(index) => doc.blocks[*index].range.clone(),
-        Target::Lines(span) => span.clone(),
+    let selected: String = match &target {
+        Target::Block(index) => doc.src[doc.blocks[*index].range.clone()].to_owned(),
+        Target::Lines(spans) => spans.iter().map(|span| &doc.src[span.clone()]).collect(),
     };
+    if let Target::Lines(spans) = &target {
+        let single = matches!(action, Action::Show | Action::Delete | Action::Reflow);
+        if spans.len() > 1 && !single {
+            return Err("several --lines ranges take --show, --delete or --reflow".into());
+        }
+    }
     if let Some(expect) = expect {
         let expect = super::normalize(&expect);
-        if !super::normalize(&doc.src[selected.clone()]).contains(&expect) {
+        if !super::normalize(&selected).contains(&expect) {
             return Err(format!(
                 "the selected lines do not contain '{expect}'; they are:\n{}",
-                loaded.restore(&doc.src[selected]).trim_end_matches('\n')
+                loaded.restore(&selected).trim_end_matches('\n')
             ));
         }
     }
     if let Some(destination) = destination {
         let removed = match target {
             Target::Block(index) => delete(&doc, index).range,
-            Target::Lines(ref span) => span.clone(),
+            Target::Lines(ref spans) => spans[0].clone(),
         };
         return Ok(Outcome::Splices(move_splices(
             &doc,
@@ -593,7 +609,7 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
         )?));
     }
     let width = resolve_width(common.width, &loaded.path)?;
-    let parsed = if takes_content && raw_lines.is_empty() {
+    let parsed = if takes_content && raw.is_empty() {
         Some(content(compose_args)?)
     } else {
         None
@@ -608,13 +624,32 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
     let ctx = render_ctx(&doc, width, charset, bullet);
     let target = match target {
         Target::Block(index) => index,
-        Target::Lines(span) if action == Action::Show => {
-            return Ok(Outcome::Show(loaded.restore(&doc.src[span])));
+        Target::Lines(_) if action == Action::Show => {
+            return Ok(Outcome::Show(loaded.restore(&selected)));
         }
-        Target::Lines(span) => {
+        Target::Lines(spans) if spans.len() > 1 => {
+            return Ok(Outcome::Splices(match action {
+                Action::Delete => spans
+                    .into_iter()
+                    .map(|range| Splice {
+                        range,
+                        text: String::new(),
+                    })
+                    .collect(),
+                _ => {
+                    let lines: Vec<(usize, usize)> = spans
+                        .iter()
+                        .map(|span| (doc.line_of(span.start), doc.line_of(span.end - 1)))
+                        .collect();
+                    reflow_splices(&doc, &prose_touching(&doc, &lines), &ctx)?
+                }
+            }));
+        }
+        Target::Lines(mut spans) => {
+            let span = spans.remove(0);
             let content = match parsed {
                 Some(parsed) => Some(LineContent::Composed(parsed.sections)),
-                None if takes_content => Some(LineContent::Raw(raw_lines)),
+                None if takes_content => Some(LineContent::Raw(raw)),
                 None => None,
             };
             return Ok(Outcome::Splices(line_splices(
@@ -622,6 +657,16 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
             )?));
         }
     };
+    if !raw.is_empty() {
+        // Raw text goes in exactly as given, with no spacing added.
+        let range = doc.blocks[target].range.clone();
+        let text = raw.concat();
+        return Ok(Outcome::Splices(vec![match action {
+            Action::Replace => Splice { range, text },
+            Action::Before => insert(range.start, text),
+            _ => insert(range.end, text),
+        }]));
+    }
     let splices = match action {
         Action::Show => {
             let range = doc.blocks[target].range.clone();
@@ -652,11 +697,11 @@ fn move_splices(
     let src = &doc.src;
     let source = match target {
         Target::Block(index) => doc.blocks[*index].range.clone(),
-        Target::Lines(span) => span.clone(),
+        Target::Lines(spans) => spans[0].clone(),
     };
     let is_line = is_line_number(destination);
     let (place, dest_block) = if is_line {
-        (line_span(src, destination)?, None)
+        (line_ranges(src, destination)?.remove(0), None)
     } else {
         let index = doc.resolve(destination)?;
         (doc.blocks[index].range.clone(), Some(index))
@@ -696,7 +741,7 @@ fn move_splices(
 }
 
 /// Content for a line edit: composed and indented like its neighbour, or
-/// raw lines written exactly as given.
+/// raw text written exactly as given.
 enum LineContent {
     Composed(Vec<Section>),
     Raw(Vec<String>),
@@ -704,12 +749,14 @@ enum LineContent {
 
 enum Target {
     Block(usize),
-    /// Whole lines, as a byte range.
-    Lines(Range<usize>),
+    /// Whole lines, as sorted, separate byte ranges.
+    Lines(Vec<Range<usize>>),
 }
 
-/// The byte range of lines A-B, counted from 1; $ is the last line.
-fn line_span(src: &str, value: &str) -> Result<Range<usize>, String> {
+/// The byte ranges of a --lines value: 7, 10-20, 30-$ or a comma list of
+/// these, counted from 1, with $ for the last line. Overlapping or touching
+/// ranges are merged, so the result is sorted and separate.
+fn line_ranges(src: &str, value: &str) -> Result<Vec<Range<usize>>, String> {
     let starts: Vec<usize> = std::iter::once(0)
         .chain(src.match_indices('\n').map(|(i, _)| i + 1))
         .filter(|&start| start < src.len())
@@ -719,22 +766,53 @@ fn line_span(src: &str, value: &str) -> Result<Range<usize>, String> {
         "$" => Ok(count),
         part => part.parse::<usize>().map_err(|_| ()),
     };
-    let (a, b) = value.split_once('-').unwrap_or((value, value));
-    let (a, b) = match (number(a), number(b)) {
-        (Ok(a), Ok(b)) if a >= 1 && a <= b => (a, b),
-        _ => {
-            return Err(format!(
-                "--lines expects one range such as 10-20, 7 or 30-$, not '{value}'"
-            ))
+    let mut pairs = Vec::new();
+    for part in value.split(',') {
+        let (a, b) = part.split_once('-').unwrap_or((part, part));
+        match (number(a), number(b)) {
+            (Ok(a), Ok(b)) if a >= 1 && a <= b => {
+                if b > count {
+                    return Err(format!(
+                        "--lines {part} is past the end: the file has {count} lines"
+                    ));
+                }
+                pairs.push((a, b));
+            }
+            _ => {
+                return Err(format!(
+                    "--lines expects ranges such as 7, 10-20, 30-$ or 1-3,9, not '{part}'"
+                ))
+            }
         }
-    };
-    if b > count {
-        return Err(format!(
-            "--lines {value} is past the end: the file has {count} lines"
-        ));
     }
-    let end = starts.get(b).copied().unwrap_or(src.len());
-    Ok(starts[a - 1]..end)
+    pairs.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (a, b) in pairs {
+        match merged.last_mut() {
+            Some(last) if a <= last.1 + 1 => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    Ok(merged
+        .into_iter()
+        .map(|(a, b)| starts[a - 1]..starts.get(b).copied().unwrap_or(src.len()))
+        .collect())
+}
+
+/// Raw content from a file, or standard input for -, ending in a newline.
+fn read_raw(path: &str) -> Result<String, String> {
+    let mut content = if path == "-" {
+        let mut content = String::new();
+        io::Read::read_to_string(&mut io::stdin(), &mut content)
+            .map_err(|error| format!("could not read standard input: {error}"))?;
+        content
+    } else {
+        fs::read_to_string(path).map_err(|error| format!("could not read {path}: {error}"))?
+    };
+    if !content.is_empty() && !content.ends_with('\n') {
+        content.push('\n');
+    }
+    Ok(content)
 }
 
 /// Edit whole lines, whatever blocks they cut through. New content is
@@ -750,7 +828,7 @@ fn line_splices(
     let mut content = content;
     let mut rendered = |at: usize| match content.take().expect("content was parsed") {
         LineContent::Composed(sections) => render_at_line(src, at, sections, ctx),
-        LineContent::Raw(lines) => Ok(lines.iter().map(|line| format!("{line}\n")).collect()),
+        LineContent::Raw(pieces) => Ok(pieces.concat()),
     };
     Ok(match action {
         Action::Delete => vec![Splice {
@@ -1462,7 +1540,7 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     let mut common = Common::default();
     let mut file = None;
     let mut selector = None;
-    let mut lines: Option<Vec<(usize, usize)>> = None;
+    let mut lines: Option<String> = None;
     let mut all = false;
     let mut iter = args.iter();
     while let Some(raw) = iter.next() {
@@ -1478,11 +1556,10 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
                 None => text(iter.next().ok_or("--at requires a selector")?, "--at")?,
             });
         } else if arg == "--lines" || arg.starts_with("--lines=") {
-            let value = match arg.strip_prefix("--lines=") {
+            lines = Some(match arg.strip_prefix("--lines=") {
                 Some(value) => value.to_owned(),
                 None => text(iter.next().ok_or("--lines requires A-B")?, "--lines")?,
-            };
-            lines = Some(parse_line_ranges(&value)?);
+            });
         } else if !arg.starts_with('-') && file.is_none() {
             file = Some(arg);
         } else {
@@ -1500,7 +1577,11 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
     let targets = if let Some(selector) = selector {
         doc.prose_within(doc.resolve(&selector)?)
-    } else if let Some(ranges) = lines {
+    } else if let Some(lines) = lines {
+        let ranges: Vec<(usize, usize)> = line_ranges(&doc.src, &lines)?
+            .iter()
+            .map(|span| (doc.line_of(span.start), doc.line_of(span.end - 1)))
+            .collect();
         prose_touching(&doc, &ranges)
     } else {
         doc.prose_blocks()
@@ -1508,23 +1589,6 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     let splices = reflow_splices(&doc, &targets, &ctx)?;
     common.finish(&loaded, &splices)?;
     Ok(ExitCode::SUCCESS)
-}
-
-fn parse_line_ranges(value: &str) -> Result<Vec<(usize, usize)>, String> {
-    value
-        .split(',')
-        .map(|part| {
-            let (a, b) = part.split_once('-').unwrap_or((part, part));
-            let a = a.trim().parse::<usize>();
-            let b = b.trim().parse::<usize>();
-            match (a, b) {
-                (Ok(a), Ok(b)) if a >= 1 && a <= b => Ok((a, b)),
-                _ => Err(format!(
-                    "--lines expects A-B ranges such as 10-20, not '{part}'"
-                )),
-            }
-        })
-        .collect()
 }
 
 fn check(args: &[OsString]) -> Result<ExitCode, String> {
@@ -1970,12 +2034,15 @@ fn run_substitute(
         ..
     } = step;
     let doc = loaded.doc();
-    let scope = match (&selector, &lines) {
-        (Some(selector), _) => doc.blocks[doc.resolve(selector)?].range.clone(),
-        (_, Some(lines)) => line_span(&doc.src, lines)?,
-        _ => 0..doc.src.len(),
+    let scopes = match (&selector, &lines) {
+        (Some(selector), _) => vec![doc.blocks[doc.resolve(selector)?].range.clone()],
+        (_, Some(lines)) => line_ranges(&doc.src, lines)?,
+        _ => std::iter::once(0..doc.src.len()).collect(),
     };
-    let found = find_matches(&doc.src, scope, &pattern, word, &with, expand);
+    let found: Vec<Splice> = scopes
+        .into_iter()
+        .flat_map(|scope| find_matches(&doc.src, scope, &pattern, word, &with, expand))
+        .collect();
     let wanted = match (count, all) {
         (Some(n), _) => Some(n),
         (None, true) => None,

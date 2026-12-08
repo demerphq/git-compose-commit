@@ -4346,7 +4346,16 @@ pub fn run_compose_text() -> ExitCode {
         Ok(code) => code,
         Err(error) => {
             eprintln!("cli-compose-text: {error}");
-            eprintln!("Try 'cli-compose-text --help' for details.");
+            // The file commands have their own help page.
+            let command = env::args()
+                .nth(1)
+                .filter(|arg| document::cli::SUBCOMMANDS.contains(&arg.as_str()));
+            match command {
+                Some(command) => {
+                    eprintln!("Try 'cli-compose-text {command} --help' for details.")
+                }
+                None => eprintln!("Try 'cli-compose-text --help' for details."),
+            }
             ExitCode::from(2)
         }
     }
