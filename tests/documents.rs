@@ -528,3 +528,136 @@ fn plain_edits_indented_changes_entries() {
         "1.01\n    * Fix the first thing that went\n      wrong.\n    * Accept hyphens and underscores in\n      policy names.\n    * Fix the second.\n"
     );
 }
+
+const ENTRIES: &str = "1.02\n    * Fix the first thing that went\n      wrong.\n    * Fix the second.\n\n1.01\n    * Initial release.\n";
+
+#[test]
+fn edit_lines_replaces_and_inserts_whole_lines() {
+    let dir = Scratch::new();
+    dir.write("Changes", ENTRIES);
+    let plain = ["--format", "plain"];
+    let run = |extra: &[&str]| {
+        let mut args = vec!["edit", "Changes"];
+        args.extend(plain);
+        args.extend(extra);
+        dir.ok(&args)
+    };
+    assert_eq!(
+        run(&["--lines", "2-3", "--show"]),
+        "    * Fix the first thing that went\n      wrong.\n"
+    );
+    // Two lines become one, indented like the first line replaced.
+    run(&[
+        "--lines",
+        "2-3",
+        "--expect",
+        "first thing",
+        "--replace",
+        "--bullets",
+        "--list-item",
+        "Fix the first thing.",
+    ]);
+    assert_eq!(
+        dir.read("Changes"),
+        ENTRIES.replace(
+            "Fix the first thing that went\n      wrong.",
+            "Fix the first thing."
+        )
+    );
+    run(&[
+        "--lines",
+        "$",
+        "--after",
+        "--raw",
+        "",
+        "--raw",
+        "1.00",
+        "--raw",
+        "  * Prehistory.",
+    ]);
+    assert!(dir
+        .read("Changes")
+        .ends_with("    * Initial release.\n\n1.00\n  * Prehistory.\n"));
+    run(&["--lines", "4-$", "--delete"]);
+    assert_eq!(
+        dir.read("Changes"),
+        "1.02\n    * Fix the first thing.\n    * Fix the second.\n"
+    );
+}
+
+#[test]
+fn edit_lines_refuses_stale_or_bad_ranges() {
+    let dir = Scratch::new();
+    dir.write("Changes", ENTRIES);
+    let error = dir.fails(&[
+        "edit", "Changes", "--format", "plain", "--lines", "2", "--expect", "second", "--delete",
+    ]);
+    assert!(error.contains("do not contain 'second'"), "{error}");
+    assert!(error.contains("Fix the first thing"), "{error}");
+    let error = dir.fails(&[
+        "edit", "Changes", "--format", "plain", "--lines", "7-9", "--show",
+    ]);
+    assert!(error.contains("the file has 7 lines"), "{error}");
+    let error = dir.fails(&[
+        "edit",
+        "Changes",
+        "--format",
+        "plain",
+        "--at",
+        "item:Fix the second",
+        "--after",
+        "--raw",
+        "x",
+    ]);
+    assert!(error.contains("--raw works with --lines"), "{error}");
+    assert_eq!(dir.read("Changes"), ENTRIES);
+}
+
+#[test]
+fn substitute_finds_wrapped_phrases_and_guards_counts() {
+    let dir = Scratch::new();
+    dir.write("Changes", ENTRIES);
+    let plain = ["--format", "plain"];
+    fn run<'a>(plain: [&'a str; 2], extra: &[&'a str]) -> Vec<&'a str> {
+        let mut args = vec!["substitute", "Changes"];
+        args.extend(plain);
+        args.extend(extra);
+        args
+    }
+    let error = dir.fails(&run(plain, &["--find", "Fix", "--with", "Repair"]));
+    assert!(error.contains("matches 2 times"), "{error}");
+    assert!(
+        error.contains("line 2:") && error.contains("line 4:"),
+        "{error}"
+    );
+    let error = dir.fails(&run(
+        plain,
+        &["--find", "Fix", "--with", "Repair", "--count", "3"],
+    ));
+    assert!(error.contains("not 3"), "{error}");
+    // --word skips "Fixes"-style partial matches; the diff shows whole lines.
+    assert_eq!(
+        dir.ok(&run(plain, &["--find", "Fix", "--word", "--all", "--with", "Repair", "--diff"])),
+        "--- a/Changes\n+++ b/Changes\n@@ -1,7 +1,7 @@\n 1.02\n-    * Fix the first thing that went\n+    * Repair the first thing that went\n       wrong.\n-    * Fix the second.\n+    * Repair the second.\n \n 1.01\n     * Initial release.\n"
+    );
+    // A phrase wrapped across lines is found, and --reflow rewraps its item.
+    dir.ok(&run(
+        plain,
+        &[
+            "--find",
+            "went wrong",
+            "--with",
+            "broke when the input was empty",
+            "--reflow",
+            "--wrap-width",
+            "40",
+        ],
+    ));
+    assert_eq!(
+        dir.read("Changes"),
+        ENTRIES.replace(
+            "went\n      wrong.",
+            "broke\n      when the input was empty."
+        )
+    );
+}

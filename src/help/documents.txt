@@ -1,6 +1,8 @@
-cli-compose-text edit, check and reflow - change markdown and POD files
+cli-compose-text edit, substitute, check and reflow - change text files
 
-Usage: cli-compose-text edit FILE --at SELECTOR ACTION [OPTIONS] [CONTENT]
+Usage: cli-compose-text edit FILE (--at SELECTOR | --lines A-B) ACTION
+                             [OPTIONS] [CONTENT]
+       cli-compose-text substitute FILE --find TEXT --with TEXT [OPTIONS]
        cli-compose-text check [OPTIONS] FILE...
        cli-compose-text reflow FILE (--all | --lines A-B | --at SELECTOR)
                                [OPTIONS]
@@ -46,6 +48,17 @@ EDIT
   --done      Tick a markdown item's checkbox, adding one if needed
   --todo      Clear a markdown item's checkbox, adding one if needed
 
+  --lines A-B picks whole lines instead of a block: 7, 10-20, or 30-$ where
+  $ is the last line. It takes --show, --replace, --before, --after, --delete
+  and --reflow, whatever blocks the lines cut through. Composed content is
+  indented like the first line replaced, or the line it is placed beside,
+  and wrapped to fit. --raw TEXT writes a line exactly as given; repeat it
+  for more lines. --raw works only with --lines and not with other content.
+
+  --expect TEXT  Fail unless the selected block or lines contain TEXT,
+                 compared with whitespace collapsed. Line numbers go stale
+                 after an earlier edit; this catches that before writing.
+
   Content uses the usual message options, such as --text, --list-item,
   --checklist-item, --heading and --code. New items take the marker, number
   style and indent of the list they join and are wrapped to fit. --subject
@@ -55,6 +68,27 @@ EDIT
     cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done
     cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \
       --replace --checklist-item 'done:Recheck the published assets.'
+
+SUBSTITUTE
+
+  Replace text wherever it appears. A run of spaces in --find matches any
+  whitespace, line breaks and indentation included, so a phrase is found
+  where it was wrapped. Exactly one match is required unless --all or
+  --count is given; otherwise the matches are listed with line numbers.
+
+  --find TEXT     The text to look for
+  --with TEXT     Its replacement, used as given; --with '' deletes it
+  --all           Replace every match
+  --count N       Replace every match, failing unless there are N
+  --word          Match only whole words
+  --exact         Match --find byte for byte, whitespace included
+  --at SELECTOR   Search only inside one block
+  --lines A-B     Search only these lines
+  --reflow        Rewrap the paragraphs and items the replacements changed
+
+  Example:
+    cli-compose-text substitute Changes --find 'configure-time AR' \
+      --with 'configure-time AR and RANLIB' --reflow
 
 CHECK
 

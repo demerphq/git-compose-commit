@@ -746,13 +746,16 @@ strip such a line from the message.
 
 ## Editing markdown and POD files
 
-`cli-compose-text edit`, `check` and `reflow` work on existing markdown and POD
-files. They change only the lines they select and copy every other byte
-through, so a one-item change makes a one-item diff. The format comes from the
-file extension: `.md` is markdown, `.pod` is POD, `.pm`, `.pl` and `.t` hold
-POD embedded in Perl, and `.txt` is plain text. `--format markdown|pod|plain`
-overrides it. Plain text, such as a commit message file, is read like markdown
-and new text in it is written in the composer's plain style.
+`cli-compose-text edit`, `substitute`, `check` and `reflow` work on existing
+text, markdown and POD files. They change only the lines they select and copy
+every other byte through, so a one-item change makes a one-item diff. The format
+comes from the file extension: `.md` is markdown, `.pod` is POD, `.pm`, `.pl`
+and `.t` hold POD embedded in Perl, and `.txt` is plain text.
+`--format markdown|pod|plain` overrides it. Plain text, such as a commit message
+or a Perl Changes file, is read line by line: a list marker counts at any
+indent, with its continuation lines under the item text, and rules, boxed
+banners, tables and drawings are left alone. New text in it is written in the
+composer's plain style.
 
 A selector names a block by a path of `KIND:TEXT` steps, each searched inside
 the block the previous step found. `KIND` is `heading`, `head1` to `head6`,
@@ -783,6 +786,31 @@ item's nested items, or a heading's whole section. New items take the marker,
 numbering and indent of the list they join. `--diff` prints a unified diff and
 `--stdout` prints the changed file; otherwise the file is replaced in place,
 keeping its permissions, line endings and final newline.
+
+`--lines A-B` selects whole lines instead of a block, whatever blocks they cut
+through: `7`, `10-20`, or `30-$` for the rest of the file. It takes `--show`,
+`--replace`, `--before`, `--after`, `--delete` and `--reflow`. Composed content
+is indented like the first line replaced, or the line it is placed beside, and
+wrapped to fit; `--raw TEXT` instead writes one line exactly as given and may be
+repeated. Line numbers go stale after an earlier edit, so `--expect TEXT` makes
+the command fail unless the selection contains `TEXT`. It works with `--at` too.
+
+```sh
+cli-compose-text edit Changes --lines 14-15 --expect 'configured archiver' \
+  --replace --bullets --list-item 'Use the configured archiver for bundled Zstd.'
+```
+
+`substitute` replaces text. A space in `--find` matches any run of whitespace,
+line breaks and indentation included, so a phrase is found where it was wrapped;
+`--exact` turns that off and `--word` matches whole words only. One match is
+required unless `--all` or `--count N` is given; otherwise the matches are
+listed with their line numbers. `--at` and `--lines` limit the search, and
+`--reflow` rewraps the paragraphs and items the replacements changed.
+
+```sh
+cli-compose-text substitute Changes --find 'configure-time AR' \
+  --with 'configure-time AR and RANLIB' --reflow
+```
 
 `check` reports prose lines past the margin and exits with status 1 when it
 finds any. It skips code, tables and HTML, and reports a single long word or

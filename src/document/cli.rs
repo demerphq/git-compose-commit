@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -21,7 +22,7 @@ const POD_VERBATIM_LIMIT: usize = 78;
 /// podcheck's base indent for verbatim text.
 const POD_BASE_INDENT: usize = 4;
 
-pub(crate) const SUBCOMMANDS: &[&str] = &["edit", "check", "reflow"];
+pub(crate) const SUBCOMMANDS: &[&str] = &["edit", "check", "reflow", "substitute"];
 
 pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> {
     if args.len() == 1 && matches!(args[0].to_str(), Some("-h" | "--help")) {
@@ -32,6 +33,7 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> 
         "edit" => edit(args),
         "check" => check(args),
         "reflow" => reflow(args),
+        "substitute" => substitute(args),
         _ => unreachable!(),
     }
 }
@@ -106,10 +108,15 @@ impl Loaded {
     }
 
     fn doc(&self) -> Doc {
+        self.parse(self.src.clone())
+    }
+
+    /// Parse other text, such as an edited copy, as this file is parsed.
+    fn parse(&self, src: String) -> Doc {
         if self.plain {
-            return Doc::parse_plain(self.src.clone());
+            return Doc::parse_plain(src);
         }
-        Doc::parse(self.format, self.src.clone())
+        Doc::parse(self.format, src)
     }
 
     /// Restore the file's own line endings and final newline.
@@ -323,6 +330,9 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
     let mut common = Common::default();
     let mut file = None;
     let mut selector = None;
+    let mut lines = None;
+    let mut expect = None;
+    let mut raw_lines: Vec<String> = Vec::new();
     let mut action = None;
     let mut subtree = false;
     let mut compose_args = Vec::new();
@@ -366,6 +376,21 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
             selector = Some(text(value, "--at")?);
         } else if let Some(value) = arg.strip_prefix("--at=") {
             selector = Some(value.to_owned());
+        } else if arg == "--lines" || arg.starts_with("--lines=") {
+            lines = Some(match arg.strip_prefix("--lines=") {
+                Some(value) => value.to_owned(),
+                None => text(iter.next().ok_or("--lines requires A-B")?, "--lines")?,
+            });
+        } else if arg == "--raw" || arg.starts_with("--raw=") {
+            raw_lines.push(match arg.strip_prefix("--raw=") {
+                Some(value) => value.to_owned(),
+                None => text(iter.next().ok_or("--raw requires TEXT")?, "--raw")?,
+            });
+        } else if arg == "--expect" || arg.starts_with("--expect=") {
+            expect = Some(match arg.strip_prefix("--expect=") {
+                Some(value) => value.to_owned(),
+                None => text(iter.next().ok_or("--expect requires TEXT")?, "--expect")?,
+            });
         } else if !arg.starts_with('-') && file.is_none() {
             file = Some(arg);
         } else {
@@ -373,7 +398,9 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
         }
     }
     let file = file.ok_or("edit requires a FILE")?;
-    let selector = selector.ok_or("edit requires --at SELECTOR")?;
+    if selector.is_some() == lines.is_some() {
+        return Err("edit requires exactly one of --at SELECTOR or --lines A-B".into());
+    }
     let action = action.ok_or(
         "edit requires an action: --show, --replace, --before, --after, --append, --delete, --reflow, --done or --todo",
     )?;
@@ -381,7 +408,21 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
         action,
         Action::Replace | Action::Before | Action::After | Action::Append
     );
-    if takes_content && compose_args.is_empty() {
+    if !raw_lines.is_empty() {
+        if selector.is_some() {
+            return Err("--raw works with --lines; use --text or --line with --at".into());
+        }
+        if !takes_content {
+            return Err("--raw is content for --replace, --before or --after".into());
+        }
+        if let Some(arg) = compose_args.first() {
+            return Err(format!(
+                "--raw cannot be mixed with '{}'",
+                arg.to_string_lossy()
+            ));
+        }
+    }
+    if takes_content && compose_args.is_empty() && raw_lines.is_empty() {
         return Err("this action needs content, such as --text or --list-item".into());
     }
     if !takes_content && !compose_args.is_empty() {
@@ -393,14 +434,38 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
     if subtree && !matches!(action, Action::Replace) {
         return Err("--subtree only applies to --replace".into());
     }
+    if lines.is_some()
+        && (subtree || matches!(action, Action::Append | Action::Done | Action::Todo))
+    {
+        return Err(
+            "--lines takes --show, --replace, --before, --after, --delete or --reflow".into(),
+        );
+    }
     if action == Action::Show && common.output.is_some() {
         return Err("--show always prints to standard output".into());
     }
     let loaded = Loaded::read(&file, common.format)?;
     let doc = loaded.doc();
-    let target = doc.resolve(&selector)?;
+    let target = match (&selector, &lines) {
+        (Some(selector), _) => Target::Block(doc.resolve(selector)?),
+        (None, Some(lines)) => Target::Lines(line_span(&doc.src, lines)?),
+        _ => unreachable!("one target was checked above"),
+    };
+    let selected = match &target {
+        Target::Block(index) => doc.blocks[*index].range.clone(),
+        Target::Lines(span) => span.clone(),
+    };
+    if let Some(expect) = expect {
+        let expect = super::normalize(&expect);
+        if !super::normalize(&doc.src[selected.clone()]).contains(&expect) {
+            return Err(format!(
+                "the selected lines do not contain '{expect}'; they are:\n{}",
+                loaded.restore(&doc.src[selected]).trim_end_matches('\n')
+            ));
+        }
+    }
     let width = resolve_width(common.width, &loaded.path)?;
-    let parsed = if takes_content {
+    let parsed = if takes_content && raw_lines.is_empty() {
         Some(content(compose_args)?)
     } else {
         None
@@ -413,6 +478,22 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
         .as_ref()
         .map_or(Charset::Ascii, |parsed| parsed.charset);
     let ctx = render_ctx(&doc, width, charset, bullet);
+    let target = match target {
+        Target::Block(index) => index,
+        Target::Lines(span) => {
+            let content = match parsed {
+                Some(parsed) => Some(LineContent::Composed(parsed.sections)),
+                None if takes_content => Some(LineContent::Raw(raw_lines)),
+                None => None,
+            };
+            let splices = match line_splices(&doc, span, action, content, &ctx)? {
+                Some(splices) => splices,
+                None => return Ok(ExitCode::SUCCESS),
+            };
+            common.finish(&loaded, &splices)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+    };
     let splices = match action {
         Action::Show => {
             let range = doc.blocks[target].range.clone();
@@ -429,6 +510,128 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
     };
     common.finish(&loaded, &splices)?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Content for a line edit: composed and indented like its neighbour, or
+/// raw lines written exactly as given.
+enum LineContent {
+    Composed(Vec<Section>),
+    Raw(Vec<String>),
+}
+
+enum Target {
+    Block(usize),
+    /// Whole lines, as a byte range.
+    Lines(Range<usize>),
+}
+
+/// The byte range of lines A-B, counted from 1; $ is the last line.
+fn line_span(src: &str, value: &str) -> Result<Range<usize>, String> {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(src.match_indices('\n').map(|(i, _)| i + 1))
+        .filter(|&start| start < src.len())
+        .collect();
+    let count = starts.len();
+    let number = |part: &str| match part.trim() {
+        "$" => Ok(count),
+        part => part.parse::<usize>().map_err(|_| ()),
+    };
+    let (a, b) = value.split_once('-').unwrap_or((value, value));
+    let (a, b) = match (number(a), number(b)) {
+        (Ok(a), Ok(b)) if a >= 1 && a <= b => (a, b),
+        _ => {
+            return Err(format!(
+                "--lines expects one range such as 10-20, 7 or 30-$, not '{value}'"
+            ))
+        }
+    };
+    if b > count {
+        return Err(format!(
+            "--lines {value} is past the end: the file has {count} lines"
+        ));
+    }
+    let end = starts.get(b).copied().unwrap_or(src.len());
+    Ok(starts[a - 1]..end)
+}
+
+/// Edit whole lines, whatever blocks they cut through. New content is
+/// indented like the line it replaces or sits beside. None when the action
+/// printed its result instead.
+fn line_splices(
+    doc: &Doc,
+    span: Range<usize>,
+    action: Action,
+    content: Option<LineContent>,
+    ctx: &RenderCtx,
+) -> Result<Option<Vec<Splice>>, String> {
+    let src = &doc.src;
+    let mut content = content;
+    let mut rendered = |at: usize| match content.take().expect("content was parsed") {
+        LineContent::Composed(sections) => render_at_line(src, at, sections, ctx),
+        LineContent::Raw(lines) => Ok(lines.iter().map(|line| format!("{line}\n")).collect()),
+    };
+    Ok(Some(match action {
+        Action::Show => {
+            print(&src[span])?;
+            return Ok(None);
+        }
+        Action::Delete => vec![Splice {
+            range: span,
+            text: String::new(),
+        }],
+        Action::Replace => vec![Splice {
+            text: rendered(span.start)?,
+            range: span,
+        }],
+        Action::Before => vec![insert(span.start, rendered(span.start)?)],
+        Action::After => {
+            let last = src[..span.end - 1].rfind('\n').map_or(0, |i| i + 1);
+            vec![insert(span.end, rendered(last)?)]
+        }
+        Action::Reflow => {
+            let first = doc.line_of(span.start);
+            let last = doc.line_of(span.end - 1);
+            reflow_splices(doc, &prose_touching(doc, &[(first, last)]), ctx)?
+        }
+        _ => unreachable!("other actions were refused for --lines"),
+    }))
+}
+
+/// Render content indented like the line holding `at`, wrapped so the
+/// indented lines still fit the margin.
+fn render_at_line(
+    src: &str,
+    at: usize,
+    sections: Vec<Section>,
+    ctx: &RenderCtx,
+) -> Result<String, String> {
+    let line_start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+    let indent: String = src[line_start..]
+        .chars()
+        .take_while(|ch| *ch == ' ' || *ch == '\t')
+        .collect();
+    let ctx = RenderCtx {
+        width: ctx.width.saturating_sub(display_width(&indent)).max(1),
+        ..*ctx
+    };
+    let mut text = render_blocks(sections, &ctx, &indent)?;
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+/// Prose blocks with any of their own lines inside the ranges.
+fn prose_touching(doc: &Doc, ranges: &[(usize, usize)]) -> Vec<usize> {
+    doc.prose_blocks()
+        .into_iter()
+        .filter(|&index| {
+            let own = &doc.blocks[index].own;
+            let first = doc.line_of(own.start);
+            let last = doc.line_of(own.end.saturating_sub(1).max(own.start));
+            ranges.iter().any(|&(a, b)| first <= b && last >= a)
+        })
+        .collect()
 }
 
 /// Render settings for content written into `doc`.
@@ -1120,15 +1323,7 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     let targets = if let Some(selector) = selector {
         doc.prose_within(doc.resolve(&selector)?)
     } else if let Some(ranges) = lines {
-        doc.prose_blocks()
-            .into_iter()
-            .filter(|&index| {
-                let own = &doc.blocks[index].own;
-                let first = doc.line_of(own.start);
-                let last = doc.line_of(own.end.saturating_sub(1).max(own.start));
-                ranges.iter().any(|&(a, b)| first <= b && last >= a)
-            })
-            .collect()
+        prose_touching(&doc, &ranges)
     } else {
         doc.prose_blocks()
     };
@@ -1281,6 +1476,223 @@ fn expand_tabs(line: &str) -> String {
         }
     }
     output
+}
+
+fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
+    let mut common = Common::default();
+    let mut file = None;
+    let (mut find, mut with) = (None, None);
+    let (mut selector, mut lines) = (None, None);
+    let (mut exact, mut word, mut all, mut rewrap) = (false, false, false, false);
+    let mut count = None;
+    let mut iter = args.iter();
+    while let Some(raw) = iter.next() {
+        let arg = text(raw, "argument")?;
+        if common.take(&arg, &mut iter, true)? {
+            continue;
+        }
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => {
+                (name.to_owned(), Some(value.to_owned()))
+            }
+            _ => (arg.clone(), None),
+        };
+        let mut value = |what: &str| -> Result<String, String> {
+            match inline.clone() {
+                Some(value) => Ok(value),
+                None => text(
+                    iter.next()
+                        .ok_or_else(|| format!("{name} requires {what}"))?,
+                    &name,
+                ),
+            }
+        };
+        match name.as_str() {
+            "--find" => find = Some(value("TEXT")?),
+            "--with" => with = Some(value("TEXT")?),
+            "--at" => selector = Some(value("a selector")?),
+            "--lines" => lines = Some(value("A-B")?),
+            "--count" => {
+                let n = value("N")?;
+                count = Some(
+                    n.parse::<usize>()
+                        .map_err(|_| format!("--count expects a number, not '{n}'"))?,
+                );
+            }
+            "--exact" => exact = true,
+            "--word" => word = true,
+            "--all" => all = true,
+            "--reflow" => rewrap = true,
+            _ if !arg.starts_with('-') && file.is_none() => file = Some(arg),
+            _ => return Err(format!("unknown substitute option '{arg}'")),
+        }
+    }
+    let file = file.ok_or("substitute requires a FILE")?;
+    let find = find.ok_or("substitute requires --find TEXT")?;
+    let with = with.ok_or("substitute requires --with TEXT; use --with '' to delete")?;
+    if find.trim().is_empty() {
+        return Err("--find needs some text to look for".into());
+    }
+    if selector.is_some() && lines.is_some() {
+        return Err("substitute takes --at or --lines, not both".into());
+    }
+    let loaded = Loaded::read(&file, common.format)?;
+    let doc = loaded.doc();
+    let scope = match (&selector, &lines) {
+        (Some(selector), _) => doc.blocks[doc.resolve(selector)?].range.clone(),
+        (_, Some(lines)) => line_span(&doc.src, lines)?,
+        _ => 0..doc.src.len(),
+    };
+    let found = find_matches(&doc.src, scope, &find, exact, word);
+    let wanted = match (count, all) {
+        (Some(n), _) => Some(n),
+        (None, true) => None,
+        (None, false) => Some(1),
+    };
+    if found.is_empty() || wanted.is_some_and(|n| n != found.len()) {
+        let mut message = match found.len() {
+            0 => format!("no match for '{find}'"),
+            n => format!(
+                "'{find}' matches {n} times, not {}; pass --all, --count N, or narrow it with --at or --lines:",
+                wanted.unwrap_or(1)
+            ),
+        };
+        for range in found.iter().take(12) {
+            let line = whole_lines(&doc.src, range.start..range.start + 1);
+            message.push_str(&format!(
+                "\n  line {}: {}",
+                doc.line_of(range.start),
+                doc.src[line].trim()
+            ));
+        }
+        if found.len() > 12 {
+            message.push_str(&format!("\n  ... and {} more", found.len() - 12));
+        }
+        return Err(message);
+    }
+    let mut splices: Vec<Splice> = found
+        .into_iter()
+        .map(|range| Splice {
+            range,
+            text: with.clone(),
+        })
+        .collect();
+    if rewrap {
+        let width = resolve_width(common.width, &loaded.path)?;
+        let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
+        splices = rewrap_replaced(&loaded, splices, &ctx)?;
+    }
+    common.finish(&loaded, &splices)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Non-overlapping matches of `find` inside `scope`. Unless `exact`, a run
+/// of whitespace in `find` matches any run of whitespace, line breaks and
+/// indentation included, so a phrase is found where it was wrapped.
+fn find_matches(
+    src: &str,
+    scope: Range<usize>,
+    find: &str,
+    exact: bool,
+    word: bool,
+) -> Vec<Range<usize>> {
+    let words: Vec<&str> = if exact {
+        vec![find]
+    } else {
+        find.split_whitespace().collect()
+    };
+    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let mut found = Vec::new();
+    let mut from = scope.start;
+    while let Some(offset) = src[from..scope.end].find(words[0]) {
+        let start = from + offset;
+        let mut end = start + words[0].len();
+        let mut matched = true;
+        for next in &words[1..] {
+            let rest = &src[end..scope.end];
+            let gap = rest.len() - rest.trim_start().len();
+            if gap == 0 || !rest[gap..].starts_with(next) {
+                matched = false;
+                break;
+            }
+            end += gap + next.len();
+        }
+        let bounded = !word
+            || (!src[..start].chars().next_back().is_some_and(is_word)
+                && !src[end..].chars().next().is_some_and(is_word));
+        if matched && bounded {
+            found.push(start..end);
+            from = end;
+        } else {
+            from = start + src[start..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    found
+}
+
+/// Rewrap the prose blocks the replacements landed in. The rewrap is
+/// worked out on the edited text, then each rewrapped block is mapped back
+/// to a splice of the original, standing in for the replacements inside it.
+fn rewrap_replaced(
+    loaded: &Loaded,
+    mut splices: Vec<Splice>,
+    ctx: &RenderCtx,
+) -> Result<Vec<Splice>, String> {
+    splices.sort_by_key(|splice| splice.range.start);
+    let edited = loaded.parse(apply(&loaded.src, &splices));
+    // Where each replacement sits in the edited text.
+    let mut placed = Vec::new();
+    let mut delta: isize = 0;
+    for splice in &splices {
+        let start = (splice.range.start as isize + delta) as usize;
+        placed.push(start..start + splice.text.len());
+        delta += splice.text.len() as isize - splice.range.len() as isize;
+    }
+    let touched: Vec<(usize, usize)> = placed
+        .iter()
+        .map(|range| {
+            let last = range.end.max(range.start + 1) - 1;
+            (
+                edited.line_of(range.start),
+                edited.line_of(last.min(edited.src.len().saturating_sub(1))),
+            )
+        })
+        .collect();
+    let rewrapped = reflow_splices(&edited, &prose_touching(&edited, &touched), ctx)?;
+    // Map an edited offset outside every replacement back to the original.
+    let original = |offset: usize| -> Option<usize> {
+        let mut delta: isize = 0;
+        for (range, splice) in placed.iter().zip(&splices) {
+            if offset <= range.start {
+                break;
+            }
+            if offset < range.end {
+                return None;
+            }
+            delta += splice.text.len() as isize - splice.range.len() as isize;
+        }
+        Some((offset as isize - delta) as usize)
+    };
+    let mut result: Vec<Splice> = Vec::new();
+    for splice in rewrapped {
+        if let (Some(start), Some(end)) = (original(splice.range.start), original(splice.range.end))
+        {
+            result.push(Splice {
+                range: start..end,
+                text: splice.text,
+            });
+        }
+    }
+    for splice in splices {
+        let covered = result.iter().any(|block| {
+            block.range.start <= splice.range.start && splice.range.end <= block.range.end
+        });
+        if !covered {
+            result.push(splice);
+        }
+    }
+    result.sort_by_key(|splice| splice.range.start);
+    Ok(result)
 }
 
 #[cfg(test)]

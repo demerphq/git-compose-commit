@@ -476,6 +476,45 @@ pub(crate) fn apply(src: &str, splices: &[Splice]) -> String {
     output
 }
 
+/// Widen splices to whole lines, merging those that share a line, so a
+/// change inside a line shows as that line replaced.
+fn whole_line_splices(src: &str, splices: &[Splice]) -> Vec<Splice> {
+    let mut sorted: Vec<&Splice> = splices.iter().collect();
+    sorted.sort_by_key(|splice| splice.range.start);
+    let mut merged: Vec<(Range<usize>, Vec<&Splice>)> = Vec::new();
+    for splice in sorted {
+        let start = src[..splice.range.start].rfind('\n').map_or(0, |i| i + 1);
+        let end = if splice.range.end > start && src.as_bytes()[splice.range.end - 1] == b'\n' {
+            splice.range.end
+        } else {
+            src[splice.range.end..]
+                .find('\n')
+                .map_or(src.len(), |i| splice.range.end + i + 1)
+        };
+        match merged.last_mut() {
+            Some((range, group)) if start < range.end => {
+                range.end = range.end.max(end);
+                group.push(splice);
+            }
+            _ => merged.push((start..end, vec![splice])),
+        }
+    }
+    merged
+        .into_iter()
+        .map(|(range, group)| {
+            let mut text = String::new();
+            let mut copied = range.start;
+            for splice in group {
+                text.push_str(&src[copied..splice.range.start]);
+                text.push_str(&splice.text);
+                copied = splice.range.end;
+            }
+            text.push_str(&src[copied..range.end]);
+            Splice { range, text }
+        })
+        .collect()
+}
+
 /// Shrink a splice to the lines it actually changes, or None if it changes
 /// nothing.
 fn minimize(src: &str, splice: &Splice) -> Option<Splice> {
@@ -506,7 +545,7 @@ fn minimize(src: &str, splice: &Splice) -> Option<Splice> {
 /// A unified diff of line-aligned splices.
 pub(crate) fn unified_diff(name: &str, src: &str, splices: &[Splice]) -> String {
     const CONTEXT: usize = 3;
-    let splices: Vec<Splice> = splices
+    let splices: Vec<Splice> = whole_line_splices(src, splices)
         .iter()
         .filter_map(|splice| minimize(src, splice))
         .collect();

@@ -1,8 +1,8 @@
 ---
 name: cli-compose-documents
-description: Edit one heading, item or paragraph of a markdown or POD file, check widths, or rewrap prose.
+description: Edit one heading, item, paragraph, line range or phrase of a text, markdown or POD file, check widths, or rewrap prose.
 metadata:
-  version: "1"
+  version: "2"
 ---
 
 # Edit markdown and POD files
@@ -16,6 +16,13 @@ tick or clear a checkbox. Give new content with the usual options, such as
 indent and wraps to the file's margin. A selector that matches no block or
 several blocks fails and lists the candidates, so --show first when unsure.
 Use --diff to review a change before writing it.
+
+For plain files such as Perl Changes, or edits that do not fit a block, select
+whole lines with --lines A-B (30-$ runs to the end) and give --expect TEXT so
+the edit fails if the lines moved; --raw TEXT writes a line exactly as given.
+Use cli-compose-text substitute FILE --find TEXT --with TEXT to change a
+phrase even where it was wrapped; it requires exactly one match unless --all
+or --count N is given, and --reflow rewraps the changed paragraphs.
 
 Use cli-compose-text check FILE to find prose lines past the margin, and for
 POD the verbatim lines podcheck rejects. Use reflow with --lines or --at
