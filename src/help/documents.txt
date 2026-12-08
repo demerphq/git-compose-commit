@@ -9,7 +9,9 @@ These commands change only the lines they are asked to change; every other
 byte of the file is copied through unchanged. The format comes from the file
 extension: .md for markdown, .pod for POD, .pm, .pl and .t for POD embedded
 in Perl, and .txt for plain text. --format markdown|pod|plain overrides it.
-Plain text is read like markdown, and new text in it is written plain.
+Plain text is read line by line: list markers count at any indent, with
+continuation lines under the item text, while rules, boxed banners, tables
+and drawings are left alone. New text in it is written plain.
 
 SELECTORS
 

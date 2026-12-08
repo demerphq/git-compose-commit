@@ -502,3 +502,29 @@ fn plain_text_files_use_plain_output() {
         "Subject\n\nshort lines\n"
     );
 }
+
+#[test]
+fn plain_edits_indented_changes_entries() {
+    let dir = Scratch::new();
+    dir.write(
+        "Changes",
+        "1.01\n    * Fix the first thing that went\n      wrong.\n    * Fix the second.\n",
+    );
+    dir.ok(&[
+        "edit",
+        "Changes",
+        "--format",
+        "plain",
+        "--at",
+        "item:Fix the first",
+        "--after",
+        "--wrap-width",
+        "40",
+        "--text",
+        "Accept hyphens and underscores in policy names.",
+    ]);
+    assert_eq!(
+        dir.read("Changes"),
+        "1.01\n    * Fix the first thing that went\n      wrong.\n    * Accept hyphens and underscores in\n      policy names.\n    * Fix the second.\n"
+    );
+}

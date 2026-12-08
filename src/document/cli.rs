@@ -106,9 +106,10 @@ impl Loaded {
     }
 
     fn doc(&self) -> Doc {
-        let mut doc = Doc::parse(self.format, self.src.clone());
-        doc.plain = self.plain;
-        doc
+        if self.plain {
+            return Doc::parse_plain(self.src.clone());
+        }
+        Doc::parse(self.format, self.src.clone())
     }
 
     /// Restore the file's own line endings and final newline.
@@ -997,6 +998,7 @@ pub(super) fn reflow_splices(
     }
     // Rewrapping must not change what a formatter makes of the file.
     let meaning = |src: &str| match doc.format {
+        DocFormat::Markdown if doc.plain => super::plain::semantics(src),
         DocFormat::Markdown => vec![markdown::normalized_html(src)],
         DocFormat::Pod => super::pod::semantics(src),
     };

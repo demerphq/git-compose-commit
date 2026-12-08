@@ -369,3 +369,56 @@ fn pod_guard_keeps_unclosed_data_regions() {
     .is_empty());
     assert!(reflow_all(&doc, 40).is_empty());
 }
+
+const CHANGES: &str = "\
+Revision history
+
+****************************************
+* Upgrade the readers FIRST.           *
+* - not an item                        *
+****************************************
+
+7.011
+    * Fix Snappy compression in MSVC builds. The bundled Snappy took
+      its big-endian path on little-endian Windows.
+    * Accept hyphens in checksum policy
+      names.
+        - nested detail
+    * Last entry.
+
+3.014 Dec  7 2015
+  * Fix builds under 5.8.9
+";
+
+#[test]
+fn plain_reads_indented_bullets_as_items() {
+    let doc = Doc::parse_plain(CHANGES.to_owned());
+    assert_eq!(
+        shown(&doc, "item:Accept hyphens"),
+        "    * Accept hyphens in checksum policy\n      names.\n        - nested detail\n"
+    );
+    assert_eq!(shown(&doc, "item:nested"), "        - nested detail\n");
+    assert_eq!(
+        shown(&doc, "item:builds under"),
+        "  * Fix builds under 5.8.9\n"
+    );
+    assert_eq!(shown(&doc, "para:7.011"), "7.011\n");
+    // The boxed banner is left alone, so its lines are not items.
+    assert!(doc.resolve("item:Upgrade the readers").is_err());
+    assert!(doc.resolve("item:not an item").is_err());
+}
+
+#[test]
+fn plain_reflow_keeps_item_layout_and_banner() {
+    let src = "****\n* box *\n****\n\n1.0\n    * one two three four five six\n      seven\n";
+    let doc = Doc::parse_plain(src.to_owned());
+    let ctx = render_ctx(&doc, Some(24), Charset::Ascii, None);
+    let after = apply(
+        src,
+        &reflow_splices(&doc, &doc.prose_blocks(), &ctx).unwrap(),
+    );
+    assert_eq!(
+        after,
+        "****\n* box *\n****\n\n1.0\n    * one two three four\n      five six seven\n"
+    );
+}

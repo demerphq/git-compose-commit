@@ -182,7 +182,7 @@ fn finish(src: &str, blocks: &mut [Block]) {
     }
 }
 
-fn heading_text(source: &str) -> String {
+pub(crate) fn heading_text(source: &str) -> String {
     let first = source.lines().next().unwrap_or("").trim();
     if first.starts_with('#') {
         let text = first.trim_start_matches('#');
@@ -264,7 +264,7 @@ pub(crate) fn item_info(src: &str, offset: usize) -> Option<ItemInfo> {
 }
 
 /// Display columns of leading whitespace, with tab stops every 4.
-fn columns(text: &str) -> usize {
+pub(crate) fn columns(text: &str) -> usize {
     text.chars().fold(0, |column, ch| match ch {
         '\t' => column + 4 - column % 4,
         _ => column + 1,

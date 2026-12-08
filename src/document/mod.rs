@@ -8,6 +8,7 @@ use std::ops::Range;
 pub(crate) mod cli;
 mod editorconfig;
 mod markdown;
+mod plain;
 mod pod;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +104,8 @@ pub(crate) struct Doc {
     pub(crate) blocks: Vec<Block>,
     /// Top-level blocks, with headings already nesting their sections.
     pub(crate) roots: Vec<usize>,
-    /// Plain text read with the markdown model; new text is written plain.
+    /// Plain text: read line by line, with markdown's block kinds, and new
+    /// text written plain.
     pub(crate) plain: bool,
 }
 
@@ -119,6 +121,19 @@ impl Doc {
             blocks,
             roots: Vec::new(),
             plain: false,
+        };
+        doc.roots = doc.nest_sections(flat);
+        doc
+    }
+
+    pub(crate) fn parse_plain(src: String) -> Self {
+        let (blocks, flat) = plain::parse(&src);
+        let mut doc = Doc {
+            format: DocFormat::Markdown,
+            src,
+            blocks,
+            roots: Vec::new(),
+            plain: true,
         };
         doc.roots = doc.nest_sections(flat);
         doc
