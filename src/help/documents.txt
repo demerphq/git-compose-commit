@@ -104,9 +104,9 @@ SUBSTITUTE
   Replace text wherever it appears. A run of spaces in --find matches any
   whitespace, line breaks and indentation included, so a phrase is found where
   it was wrapped. Spaces at the start or end of --find take in the indent or
-  spacing there, so --with replaces it exactly. Exactly one match is required
-  unless --all or --count is given; otherwise the matches are listed with line
-  numbers.
+  spacing there, and a newline there the line break, so --with replaces it
+  exactly. Exactly one match is required unless --all or --count is given;
+  otherwise the matches are listed with line numbers.
 
   --find TEXT     The text to look for
   --with TEXT     Its replacement, used as given; --with '' deletes it

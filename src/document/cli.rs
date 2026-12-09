@@ -2086,8 +2086,11 @@ fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
         .cloned()
         .ok_or("substitute requires a FILE, several files, or --git")?;
     let loaded = Loaded::read(&file, common.format, step.needs_format())?;
-    let (splices, _) = run_substitute(step, &common, &loaded)?;
+    let (splices, matches) = run_substitute(step, &common, &loaded)?;
     common.finish(&loaded, &splices)?;
+    if common.output.is_none() {
+        eprintln!("{}: {matches} replaced", loaded.name);
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -2206,6 +2209,25 @@ fn substitute_many(step: SubstituteStep, common: &Common) -> Result<ExitCode, St
     Ok(ExitCode::SUCCESS)
 }
 
+/// The pattern for whitespace at an end of a literal --find: blanks match
+/// any run of blanks, and each line break a line break. Blanks after the
+/// last line break match only when the text has some, so a --find ending
+/// in a newline does not take in the next line's indent.
+fn edge_pattern(space: &str) -> String {
+    let mut pattern = String::new();
+    let mut pieces = space.split('\n').peekable();
+    while let Some(piece) = pieces.next() {
+        let last = pieces.peek().is_none();
+        if !last || !piece.is_empty() {
+            pattern.push_str(r"[ \t]*");
+        }
+        if !last {
+            pattern.push_str(r"\n");
+        }
+    }
+    pattern
+}
+
 /// Files git tracks under the pathspecs, or under the current directory.
 /// A named file is used even when git does not track it. Symlinks and
 /// submodules are skipped.
@@ -2317,22 +2339,16 @@ fn parse_substitute(args: &[OsString], common: &mut Common) -> Result<Substitute
         regex::escape(&find)
     } else {
         // Whitespace at either end of --find matches the indent or spacing
-        // there, so the match spans what --with will stand in for.
+        // there, and each line break in it a line break, so the match spans
+        // what --with will stand in for.
         let words = find
             .split_whitespace()
             .map(regex::escape)
             .collect::<Vec<_>>()
             .join(r"\s+");
-        let lead = if find.starts_with(char::is_whitespace) {
-            r"[ \t]*"
-        } else {
-            ""
-        };
-        let trail = if find.ends_with(char::is_whitespace) {
-            r"[ \t]*"
-        } else {
-            ""
-        };
+        let words_start = find.len() - find.trim_start().len();
+        let lead = edge_pattern(&find[..words_start]);
+        let trail = edge_pattern(&find[find.trim_end().len()..]);
         format!("{lead}{words}{trail}")
     };
     let pattern = regex::RegexBuilder::new(&pattern)

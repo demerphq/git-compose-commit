@@ -2,7 +2,7 @@
 name: cli-compose-documents
 description: Edit existing files from the command line instead of sed or perl -i - replace, insert, delete or move a block, line or line range; find and replace literally or by regex in one file or across git-tracked files; apply several edits atomically; check widths or rewrap prose in plain, markdown or POD files and comments in source code.
 metadata:
-  version: "9"
+  version: "10"
 ---
 
 # Edit existing files: prose, Changes, markdown, POD and source
@@ -46,11 +46,12 @@ stdin; both work with --at and --lines.
 Run cli-compose-text substitute FILE --find TEXT --with TEXT. By default a space
 in --find matches any whitespace, line breaks and indentation included, so
 wrapped phrases are found, and spaces at the start or end take in the indent
-there, so --with replaces it exactly. --exact matches byte for byte, which suits
-code; --regex reads a pattern in which ^ and $ match at each line, and --with
-fills in $1 or ${name}. Either mode takes --word, --ignore-case, and --at or
---lines to limit the search. One match is required unless --all or --count N is
-given; --reflow rewraps the prose the replacements changed.
+there, and a newline there the line break, so --with replaces it exactly.
+--exact matches byte for byte, which suits code; --regex reads a pattern in
+which ^ and $ match at each line, and --with fills in $1 or ${name}. Either mode
+takes --word, --ignore-case, and --at or --lines to limit the search. One match
+is required unless --all or --count N is given; --reflow rewraps the prose the
+replacements changed.
 
 To rename something across a repository, cli-compose-text sub FIND WITH
 [PATH...] replaces every match in the files git tracks, the way git grep -l

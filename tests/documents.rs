@@ -1529,3 +1529,37 @@ fn edit_renumber_closes_up_the_list() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn find_ending_in_a_newline_takes_in_the_line_break() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.c",
+        "int f() {\n#ifdef X\n    /* note */\n\n    y();\n}\n",
+    );
+    let out = dir.run(&[
+        "substitute",
+        "a.c",
+        "--find",
+        "#ifdef X\n    /* note */\n",
+        "--with",
+        "#ifdef X\n    /* note */\n    Z;\n",
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "a.c: 1 replaced\n");
+    assert_eq!(
+        dir.read("a.c"),
+        "int f() {\n#ifdef X\n    /* note */\n    Z;\n\n    y();\n}\n"
+    );
+    // The next line's indent stays out of the match.
+    dir.write("b.c", "/* note */\n    y();\n");
+    dir.ok(&[
+        "substitute",
+        "b.c",
+        "--find",
+        "/* note */\n",
+        "--with",
+        "/* note */\nZ;\n",
+    ]);
+    assert_eq!(dir.read("b.c"), "/* note */\nZ;\n    y();\n");
+}

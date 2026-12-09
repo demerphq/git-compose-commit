@@ -828,13 +828,14 @@ cli-compose-text edit Changes --lines 14-15 --expect 'configured archiver' \
 `substitute` replaces text. A space in `--find` matches any run of whitespace,
 line breaks and indentation included, so a phrase is found where it was wrapped,
 and spaces at the start or end of `--find` take in the indent or spacing there,
-so `--with` replaces it exactly; `--exact` turns that off and `--word` matches
-whole words only. `--regex` reads `--find` as a regular expression in which `^`
-and `$` match at each line, and `--with` fills in `$1` or `${name}` from the
-match. `--ignore-case` works in either mode. One match is required unless
-`--all` or `--count N` is given; otherwise the matches are listed with their
-line numbers. `--at` and `--lines` limit the search, and `--reflow` rewraps the
-paragraphs and items the replacements changed.
+and a newline there the line break, so `--with` replaces it exactly; `--exact`
+turns that off and `--word` matches whole words only. `--regex` reads `--find`
+as a regular expression in which `^` and `$` match at each line, and `--with`
+fills in `$1` or `${name}` from the match. `--ignore-case` works in either mode.
+One match is required unless `--all` or `--count N` is given; otherwise the
+matches are listed with their line numbers. `--at` and `--lines` limit the
+search, and `--reflow` rewraps the paragraphs and items the replacements
+changed.
 
 ```sh
 cli-compose-text substitute Changes --find 'configure-time AR' \
