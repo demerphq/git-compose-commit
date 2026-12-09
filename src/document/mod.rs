@@ -310,10 +310,22 @@ impl Doc {
 
     /// The one line inside `scope` whose text, without its indent and with
     /// whitespace collapsed, starts with the step's text; failing that, the
-    /// one line containing it.
+    /// one line containing it. Text written /RE/ is a regex instead, matched
+    /// against each line as it stands.
     fn resolve_line(&self, scope: Option<usize>, step: &Step) -> Result<Range<usize>, String> {
         let Spec::Prefix(text) = &step.spec else {
             unreachable!("a line step's text is never a number")
+        };
+        // line:/RE/ matches a regex against each line as it stands.
+        let pattern = match text
+            .strip_prefix('/')
+            .and_then(|rest| rest.strip_suffix('/'))
+        {
+            Some(pattern) if !pattern.is_empty() => Some(
+                regex::Regex::new(pattern)
+                    .map_err(|error| format!("'{}' is not a valid pattern: {error}", step.raw))?,
+            ),
+            _ => None,
         };
         let text = normalize(text);
         let within = scope.map_or(0..self.src.len(), |index| self.blocks[index].range.clone());
@@ -326,8 +338,16 @@ impl Doc {
         let pick = |test: &dyn Fn(&str) -> bool| -> Vec<&(Range<usize>, String)> {
             lines.iter().filter(|(_, line)| test(line)).collect()
         };
-        let mut matches = pick(&|line| line.starts_with(&text));
-        if matches.is_empty() {
+        let mut matches = match &pattern {
+            Some(pattern) => lines
+                .iter()
+                .filter(|(range, _)| {
+                    pattern.is_match(self.src[range.clone()].trim_end_matches(['\n', '\r']))
+                })
+                .collect(),
+            None => pick(&|line| line.starts_with(&text)),
+        };
+        if matches.is_empty() && pattern.is_none() {
             matches = pick(&|line| line.contains(&text));
         }
         let show = |(range, line): &(Range<usize>, String)| {
@@ -478,6 +498,13 @@ fn step_kind(name: &str) -> Option<StepKind> {
             StepKind::Heading(Some(level))
         }
     })
+}
+
+/// Whether a selector is a single line step, which needs no block
+/// structure and so works on a file of any format.
+pub(crate) fn names_a_line_only(selector: &str) -> bool {
+    parse_selector(selector)
+        .is_ok_and(|steps| matches!(steps.as_slice(), [step] if step.kind == StepKind::Line))
 }
 
 /// Parse `kind:spec/kind:spec`. A step boundary is a '/' followed by a

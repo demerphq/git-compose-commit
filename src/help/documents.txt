@@ -15,7 +15,7 @@ byte of the file is copied through unchanged. The format comes from the file
 extension: .md for markdown, .pod for POD, .pm, .pl and .t for POD embedded in
 Perl, and .txt or no extension at all, as with Changes or README, for plain
 text. --format markdown|pod|plain overrides it. Other files need --format only
-for selectors, composed content and rewrapping: line edits with --raw,
+for block selectors, composed content and rewrapping: line edits with --raw,
 deletes, moves to a line and substitute without --reflow work on any file.
 Plain text is read line by line: list markers count at any indent, with
 continuation lines under the item text, while rules, boxed banners, tables and
@@ -36,9 +36,10 @@ SELECTORS
   of text picks the Nth block of that kind, counting only the nearest ones, so
   item:3 is the third top-level item. A last step of line:TEXT names the one
   line starting with, or else containing, TEXT, as in --at 'line:7.011'
-  --before, for the actions --lines takes. Every step must match exactly one
-  block; otherwise the command fails and lists the candidates with their line
-  numbers.
+  --before, for the actions --lines takes; line:/RE/ names the one line a
+  regular expression matches. A selector of one line step works on a file of
+  any format. Every step must match exactly one block; otherwise the command
+  fails and lists the candidates with their line numbers.
 
 EDIT
 

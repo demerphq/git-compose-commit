@@ -755,7 +755,7 @@ every other byte through, so a one-item change makes a one-item diff. The format
 comes from the file extension: `.md` is markdown, `.pod` is POD, `.pm`, `.pl`
 and `.t` hold POD embedded in Perl, and `.txt`, or no extension at all as with
 `Changes` or `README`, is plain text. `--format markdown|pod|plain` overrides
-it. Other files need `--format` only for selectors, composed content and
+it. Other files need `--format` only for block selectors, composed content and
 rewrapping. Line edits with `--raw`, deletes, moves to a line, and `substitute`
 without `--reflow` work on any file. Plain text, such as a commit message or a
 Perl Changes file, is read line by line: a list marker counts at any indent,
@@ -770,9 +770,10 @@ with whitespace collapsed and list markers and checkboxes ignored; when no block
 starts with it, a block containing it matches, so `heading:Block model` finds
 `3. Block model`. A number picks the Nth block of that kind instead. A last step
 of `line:TEXT` names the one line starting with, or else containing, `TEXT`,
-such as `line:7.011`, for the actions `--lines` takes. Every step must match
-exactly one block; otherwise the command fails and lists the candidates with
-their line numbers.
+such as `line:7.011`, for the actions `--lines` takes; `line:/RE/` names the one
+line a regular expression matches. A selector of one line step works on a file
+of any format. Every step must match exactly one block; otherwise the command
+fails and lists the candidates with their line numbers.
 
 ```sh
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \

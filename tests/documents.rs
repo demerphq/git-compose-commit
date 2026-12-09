@@ -1135,3 +1135,38 @@ fn errors_point_at_the_missing_action_and_the_margin_option() {
     let error = dir.fails(&["check", "--width=79", "Changes"]);
     assert!(error.contains("--wrap-width N"), "{error}");
 }
+
+#[test]
+fn line_steps_take_a_regex_and_work_on_any_file() {
+    let dir = Scratch::new();
+    let source =
+        "static int f(void) {\n    return 1;\n}\n\nstatic int g(void) {\n    return 2;\n}\n";
+    dir.write("x.h", source);
+    dir.ok(&[
+        "edit",
+        "x.h",
+        "--at",
+        r"line:/^\s+return 2;$/",
+        "--replace",
+        "--raw",
+        "    return 3;",
+    ]);
+    assert_eq!(dir.read("x.h"), source.replace("return 2", "return 3"));
+    dir.ok(&[
+        "edit",
+        "x.h",
+        "--at",
+        "line:static int g",
+        "--before",
+        "--raw",
+        "/* g */",
+    ]);
+    assert!(dir.read("x.h").contains("\n/* g */\nstatic int g"));
+    let error = dir.fails(&["edit", "x.h", "--at", "line:/return/", "--show"]);
+    assert!(error.contains("matches 2 lines"), "{error}");
+    let error = dir.fails(&["edit", "x.h", "--at", "line:/(/", "--show"]);
+    assert!(error.contains("not a valid pattern"), "{error}");
+    // Block steps still need to know the format.
+    let error = dir.fails(&["edit", "x.h", "--at", "para:static", "--show"]);
+    assert!(error.contains("cannot tell the format"), "{error}");
+}

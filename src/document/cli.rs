@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use super::{
-    apply, editorconfig, markdown, unified_diff, whole_lines, Doc, DocFormat, Kind, Marker,
-    Selected, Splice,
+    apply, editorconfig, markdown, names_a_line_only, unified_diff, whole_lines, Doc, DocFormat,
+    Kind, Marker, Selected, Splice,
 };
 use crate::Charset;
 use crate::{
@@ -412,13 +412,14 @@ impl EditStep {
     /// format. Line edits with raw content, deletes and moves to a line do
     /// not, so they work on any file.
     fn needs_format(&self) -> bool {
-        self.selector.is_some()
+        self.selector
+            .as_deref()
+            .is_some_and(|selector| !names_a_line_only(selector))
             || self.action == Action::Reflow
             || (self.takes_content && self.raw.is_empty())
-            || self
-                .destination
-                .as_deref()
-                .is_some_and(|destination| !is_line_number(destination))
+            || self.destination.as_deref().is_some_and(|destination| {
+                !is_line_number(destination) && !names_a_line_only(destination)
+            })
     }
 }
 
@@ -1808,7 +1809,10 @@ impl SubstituteStep {
     /// Plain text replacement works on any file; selectors and rewrapping
     /// need its format.
     fn needs_format(&self) -> bool {
-        self.selector.is_some() || self.rewrap
+        self.selector
+            .as_deref()
+            .is_some_and(|selector| !names_a_line_only(selector))
+            || self.rewrap
     }
 }
 
