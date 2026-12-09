@@ -217,10 +217,28 @@ impl Doc {
         found
     }
 
+    /// The block a selector names; a selector ending in a line step is
+    /// refused, since a line is not a block.
     pub(crate) fn resolve(&self, selector: &str) -> Result<usize, String> {
+        match self.resolve_target(selector)? {
+            Selected::Block(index) => Ok(index),
+            Selected::Line(_) => Err(format!(
+                "'{selector}' names a line, and this needs a block: use a heading, list, item or para step"
+            )),
+        }
+    }
+
+    /// The block or the line a selector names.
+    pub(crate) fn resolve_target(&self, selector: &str) -> Result<Selected, String> {
         let steps = parse_selector(selector)?;
         let mut scope = None;
-        for step in &steps {
+        for (position, step) in steps.iter().enumerate() {
+            if step.kind == StepKind::Line {
+                if position + 1 != steps.len() {
+                    return Err(format!("'{}' must be the last selector step", step.raw));
+                }
+                return self.resolve_line(scope, step).map(Selected::Line);
+            }
             let candidates: Vec<usize> = match &step.spec {
                 Spec::Ordinal(_) => self.descendants(scope, Some(step.kind)),
                 Spec::Prefix(_) => self.descendants(scope, None),
@@ -285,7 +303,55 @@ impl Doc {
                 }
             }
         }
-        scope.ok_or_else(|| "empty selector".to_owned())
+        scope
+            .map(Selected::Block)
+            .ok_or_else(|| "empty selector".to_owned())
+    }
+
+    /// The one line inside `scope` whose text, without its indent and with
+    /// whitespace collapsed, starts with the step's text; failing that, the
+    /// one line containing it.
+    fn resolve_line(&self, scope: Option<usize>, step: &Step) -> Result<Range<usize>, String> {
+        let Spec::Prefix(text) = &step.spec else {
+            unreachable!("a line step's text is never a number")
+        };
+        let text = normalize(text);
+        let within = scope.map_or(0..self.src.len(), |index| self.blocks[index].range.clone());
+        let mut lines = Vec::new();
+        let mut start = within.start;
+        for piece in self.src[within.clone()].split_inclusive('\n') {
+            lines.push((start..start + piece.len(), normalize(piece)));
+            start += piece.len();
+        }
+        let pick = |test: &dyn Fn(&str) -> bool| -> Vec<&(Range<usize>, String)> {
+            lines.iter().filter(|(_, line)| test(line)).collect()
+        };
+        let mut matches = pick(&|line| line.starts_with(&text));
+        if matches.is_empty() {
+            matches = pick(&|line| line.contains(&text));
+        }
+        let show = |(range, line): &(Range<usize>, String)| {
+            let mut shown: String = line.chars().take(60).collect();
+            if line.chars().count() > 60 {
+                shown.push_str("...");
+            }
+            format!("\n  line {}: {shown}", self.line_of(range.start))
+        };
+        match matches.as_slice() {
+            [(range, _)] => Ok(range.clone()),
+            [] => Err(format!("no line matches '{}'", step.raw)),
+            many => {
+                let mut message = format!(
+                    "'{}' matches {} lines; add text or a parent step to choose one:",
+                    step.raw,
+                    many.len()
+                );
+                for found in many.iter().take(12) {
+                    message.push_str(&show(found));
+                }
+                Err(message)
+            }
+        }
     }
 
     /// Blocks whose own text is prose the reflow and check commands handle.
@@ -352,6 +418,13 @@ enum StepKind {
     List,
     Item,
     Para,
+    Line,
+}
+
+/// What a selector names: a block, or one line.
+pub(crate) enum Selected {
+    Block(usize),
+    Line(Range<usize>),
 }
 
 impl StepKind {
@@ -372,6 +445,7 @@ impl StepKind {
             StepKind::List => "list",
             StepKind::Item => "item",
             StepKind::Para => "para",
+            StepKind::Line => "line",
         }
     }
 }
@@ -395,6 +469,7 @@ fn step_kind(name: &str) -> Option<StepKind> {
         "list" => StepKind::List,
         "item" => StepKind::Item,
         "para" => StepKind::Para,
+        "line" => StepKind::Line,
         _ => {
             let level = name.strip_prefix("head")?.parse::<usize>().ok()?;
             if !(1..=6).contains(&level) {
@@ -428,14 +503,15 @@ fn parse_selector(selector: &str) -> Result<Vec<Step>, String> {
             .ok_or_else(|| format!("selector step '{raw}' must be KIND:TEXT or KIND:NUMBER"))?;
         let kind = step_kind(name).ok_or_else(|| {
             format!(
-                "unknown selector kind '{name}'; use heading, head1 to head6, list, item or para"
+                "unknown selector kind '{name}'; use heading, head1 to head6, list, item, para or line"
             )
         })?;
         let spec = spec.trim();
         if spec.is_empty() {
             return Err(format!("selector step '{raw}' needs text or a number"));
         }
-        let spec = if spec.chars().all(|ch| ch.is_ascii_digit()) {
+        // A line is found by its text alone; --lines takes line numbers.
+        let spec = if kind != StepKind::Line && spec.chars().all(|ch| ch.is_ascii_digit()) {
             let n = spec
                 .parse::<usize>()
                 .map_err(|_| format!("bad number in '{raw}'"))?;

@@ -1013,3 +1013,125 @@ fn compose_is_the_default_command() {
         "{error}"
     );
 }
+
+#[test]
+fn line_selector_names_one_line() {
+    let dir = Scratch::new();
+    dir.write("Changes", ENTRIES);
+    let plain = |extra: &[&str]| {
+        let mut args = vec!["edit", "Changes", "--format", "plain"];
+        args.extend(extra);
+        args.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let run = |extra: &[&str]| {
+        let args = plain(extra);
+        dir.ok(&args.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    assert_eq!(
+        run(&["--at", "item:Fix the first/line:wrong", "--show"]),
+        "      wrong.\n"
+    );
+    run(&[
+        "--at",
+        "line:1.02",
+        "--before",
+        "--raw",
+        "1.03",
+        "--raw",
+        "    * New.",
+        "--raw",
+        "",
+    ]);
+    assert!(dir
+        .read("Changes")
+        .starts_with("1.03\n    * New.\n\n1.02\n"));
+    let args = plain(&["--at", "line:1.0", "--show"]);
+    let error = dir.fails(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(error.contains("'line:1.0' matches 3 lines"), "{error}");
+    assert!(error.contains("line 4: 1.02"), "{error}");
+    // A line is not a block, so a line step must come last and cannot
+    // stand where a block is needed.
+    let error = dir.fails(&[
+        "reflow",
+        "Changes",
+        "--format",
+        "plain",
+        "--at",
+        "line:1.01",
+    ]);
+    assert!(error.contains("names a line"), "{error}");
+    let error = dir.fails(&[
+        "edit",
+        "Changes",
+        "--at",
+        "line:1.01/item:Initial",
+        "--show",
+    ]);
+    assert!(error.contains("must be the last selector step"), "{error}");
+}
+
+#[test]
+fn substitute_takes_in_the_indent_find_starts_with() {
+    let dir = Scratch::new();
+    dir.write("Changes", ENTRIES);
+    dir.ok(&[
+        "substitute",
+        "Changes",
+        "--find",
+        "    * Fix the first thing that went\n      wrong.",
+        "--with",
+        "    * Fix the first thing\n      that went wrong.",
+    ]);
+    assert_eq!(
+        dir.read("Changes"),
+        ENTRIES.replace(
+            "    * Fix the first thing that went\n      wrong.",
+            "    * Fix the first thing\n      that went wrong."
+        )
+    );
+}
+
+#[test]
+fn the_margin_widens_to_the_files_own() {
+    let dir = Scratch::new();
+    let words = "Every paragraph in this file runs past the usual seventy-two \
+                 columns, because its author wraps prose nearer to eighty, and \
+                 an edit should match the paragraphs around it.";
+    let para = format!("{words}\n\n");
+    dir.write("wide.md", &para.repeat(3));
+    dir.ok(&["reflow", "wide.md", "--all", "--wrap-width", "79"]);
+    let widest = |name: &str| dir.read(name).lines().map(str::len).max().unwrap();
+    assert!(widest("wide.md") > 72);
+    dir.ok(&["check", "wide.md"]);
+    dir.ok(&[
+        "edit",
+        "wide.md",
+        "--at",
+        "para:2",
+        "--replace",
+        "--text",
+        &words.replace("Every", "This"),
+    ]);
+    let text = dir.read("wide.md");
+    let second = text.split("\n\n").nth(1).unwrap();
+    assert!(second.starts_with("This paragraph"));
+    assert!(second.lines().map(str::len).max().unwrap() > 72, "{second}");
+    // A file wrapped a little short of 72 is not rewrapped narrower.
+    dir.write("short.md", &para.repeat(3));
+    dir.ok(&["reflow", "short.md", "--all", "--wrap-width", "60"]);
+    dir.ok(&["reflow", "short.md", "--all"]);
+    assert!(widest("short.md") > 60);
+    assert!(widest("short.md") <= 72);
+}
+
+#[test]
+fn errors_point_at_the_missing_action_and_the_margin_option() {
+    let dir = Scratch::new();
+    dir.write("Changes", ENTRIES);
+    let error = dir.fails(&["edit", "Changes", "--lines", "2", "--raw", "x"]);
+    assert!(error.contains("add --replace"), "{error}");
+    let error = dir.fails(&["edit", "Changes", "--lines", "2", "--width", "79", "--show"]);
+    assert!(error.contains("--wrap-width N"), "{error}");
+    let error = dir.fails(&["check", "--width=79", "Changes"]);
+    assert!(error.contains("--wrap-width N"), "{error}");
+}

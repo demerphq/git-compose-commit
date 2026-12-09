@@ -4,11 +4,12 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use super::{
-    apply, editorconfig, markdown, unified_diff, whole_lines, Doc, DocFormat, Kind, Marker, Splice,
+    apply, editorconfig, markdown, unified_diff, whole_lines, Doc, DocFormat, Kind, Marker,
+    Selected, Splice,
 };
 use crate::Charset;
 use crate::{
@@ -193,15 +194,61 @@ impl Loaded {
 }
 
 /// The margin for a file: --wrap-width, then .editorconfig, then the user
-/// configuration, then the default. None means wrapping is off.
-fn resolve_width(explicit: Option<usize>, path: &Path) -> Result<Option<usize>, String> {
+/// configuration or the default, widened to the file's own margin when its
+/// prose is wrapped wider. None means wrapping is off.
+fn resolve_width(explicit: Option<usize>, loaded: &Loaded) -> Result<Option<usize>, String> {
     if let Some(width) = explicit {
         return Ok((width != 0).then_some(width));
     }
-    if let Some(setting) = editorconfig::max_line_length(path) {
+    if let Some(setting) = editorconfig::max_line_length(&loaded.path) {
         return Ok(setting);
     }
-    Ok(Some(load_user_config()?.wrap_width.unwrap_or(WRAP_WIDTH)))
+    let width = load_user_config()?.wrap_width.unwrap_or(WRAP_WIDTH);
+    Ok(Some(
+        file_margin(&loaded.doc()).map_or(width, |margin| margin.max(width)),
+    ))
+}
+
+/// The margin a file's prose is wrapped at: the width of its widest
+/// wrapped line, a line of a paragraph or item other than its last. A
+/// single line well past the rest is a stray, not the margin, and a file
+/// with only a few wrapped lines has no margin worth following. The caller
+/// only ever widens its margin to this, so a file wrapped a little short of
+/// it is never rewrapped narrower.
+fn file_margin(doc: &Doc) -> Option<usize> {
+    let mut widths: Vec<usize> = doc
+        .prose_blocks()
+        .into_iter()
+        .flat_map(|index| {
+            let lines: Vec<&str> = doc.src[doc.blocks[index].own.clone()].lines().collect();
+            let wrapped = lines.len().saturating_sub(1);
+            lines
+                .into_iter()
+                .take(wrapped)
+                .map(|line| display_width(line.trim_end()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if widths.len() < 4 {
+        return None;
+    }
+    widths.sort_unstable_by(|a, b| b.cmp(a));
+    let margin = if widths[0] - widths[1] <= 2 {
+        widths[0]
+    } else {
+        widths[1]
+    };
+    Some(margin).filter(|width| (20..=256).contains(width))
+}
+
+/// A pointer to --wrap-width for the names people guess for it.
+fn width_hint(arg: &str) -> &'static str {
+    let name = arg.split('=').next().unwrap_or(arg);
+    if matches!(name, "--width" | "--wrap" | "--margin" | "--columns") {
+        "; the margin is set with --wrap-width N"
+    } else {
+        ""
+    }
 }
 
 fn parse_width(value: &str) -> Result<usize, String> {
@@ -497,6 +544,8 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
             });
         } else if !arg.starts_with('-') && file.is_none() {
             file = Some(arg);
+        } else if !width_hint(&arg).is_empty() {
+            return Err(format!("unknown edit option '{arg}'{}", width_hint(&arg)));
         } else {
             compose_args.push(raw.clone());
         }
@@ -504,9 +553,17 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
     if selector.is_some() == lines.is_some() {
         return Err("edit requires exactly one of --at SELECTOR or --lines A-B".into());
     }
-    let action = action.ok_or(
-        "edit requires an action: --show, --replace, --before, --after, --append, --delete, --reflow, --done or --todo",
-    )?;
+    let Some(action) = action else {
+        let mut message = "edit requires an action: --show, --replace, --before, --after, --append, --delete, --reflow, --done or --todo".to_owned();
+        // Content alone could mean replace or insert; say so rather than
+        // guess, since a wrong guess would overwrite text.
+        if !compose_args.is_empty() || !raw_content.is_empty() {
+            message.push_str(
+                "\nto put the content in place of the target add --replace; to insert it, --before, --after or --append",
+            );
+        }
+        return Err(message);
+    };
     let takes_content = matches!(
         action,
         Action::Replace | Action::Before | Action::After | Action::Append
@@ -529,8 +586,9 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
     }
     if !takes_content && !compose_args.is_empty() {
         return Err(format!(
-            "unexpected argument '{}' for this action",
-            compose_args[0].to_string_lossy()
+            "unexpected argument '{}' for this action{}",
+            compose_args[0].to_string_lossy(),
+            width_hint(&compose_args[0].to_string_lossy())
         ));
     }
     if subtree && !matches!(action, Action::Replace) {
@@ -572,7 +630,10 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
     } = step;
     let doc = loaded.doc();
     let target = match (&selector, &lines) {
-        (Some(selector), _) => Target::Block(doc.resolve(selector)?),
+        (Some(selector), _) => match doc.resolve_target(selector)? {
+            Selected::Block(index) => Target::Block(index),
+            Selected::Line(line) => Target::Lines(vec![line]),
+        },
         (None, Some(lines)) => Target::Lines(line_ranges(&doc.src, lines)?),
         _ => unreachable!("one target was checked above"),
     };
@@ -608,7 +669,7 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
             action == Action::MoveBefore,
         )?));
     }
-    let width = resolve_width(common.width, &loaded.path)?;
+    let width = resolve_width(common.width, loaded)?;
     let parsed = if takes_content && raw.is_empty() {
         Some(content(compose_args)?)
     } else {
@@ -703,8 +764,10 @@ fn move_splices(
     let (place, dest_block) = if is_line {
         (line_ranges(src, destination)?.remove(0), None)
     } else {
-        let index = doc.resolve(destination)?;
-        (doc.blocks[index].range.clone(), Some(index))
+        match doc.resolve_target(destination)? {
+            Selected::Block(index) => (doc.blocks[index].range.clone(), Some(index)),
+            Selected::Line(line) => (line, None),
+        }
     };
     if place.start < source.end && source.start < place.end {
         return Err("the destination is inside what is being moved".into());
@@ -1563,7 +1626,7 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
         } else if !arg.starts_with('-') && file.is_none() {
             file = Some(arg);
         } else {
-            return Err(format!("unknown reflow option '{arg}'"));
+            return Err(format!("unknown reflow option '{arg}'{}", width_hint(&arg)));
         }
     }
     let file = file.ok_or("reflow requires a FILE")?;
@@ -1573,7 +1636,7 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     }
     let loaded = Loaded::read(&file, common.format, true)?;
     let doc = loaded.doc();
-    let width = resolve_width(common.width, &loaded.path)?;
+    let width = resolve_width(common.width, &loaded)?;
     let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
     let targets = if let Some(selector) = selector {
         doc.prose_within(doc.resolve(&selector)?)
@@ -1601,7 +1664,7 @@ fn check(args: &[OsString]) -> Result<ExitCode, String> {
             continue;
         }
         if arg.starts_with('-') && arg != "-" {
-            return Err(format!("unknown check option '{arg}'"));
+            return Err(format!("unknown check option '{arg}'{}", width_hint(&arg)));
         }
         files.push(arg);
     }
@@ -1612,7 +1675,7 @@ fn check(args: &[OsString]) -> Result<ExitCode, String> {
     for file in files {
         let loaded = Loaded::read(&file, common.format, true)?;
         let doc = loaded.doc();
-        let width = resolve_width(common.width, &loaded.path)?;
+        let width = resolve_width(common.width, &loaded)?;
         for problem in check_doc(&doc, width) {
             println!("{file}:{problem}");
             failed |= !problem.contains(": note: ");
@@ -1967,7 +2030,12 @@ fn parse_substitute(args: &[OsString], common: &mut Common) -> Result<Substitute
             "--reflow" => rewrap = true,
             "--git" => git = true,
             _ if !arg.starts_with('-') => files.push(arg),
-            _ => return Err(format!("unknown substitute option '{arg}'")),
+            _ => {
+                return Err(format!(
+                    "unknown substitute option '{arg}'{}",
+                    width_hint(&arg)
+                ))
+            }
         }
     }
     let find = find.ok_or("substitute requires --find TEXT")?;
@@ -1986,10 +2054,24 @@ fn parse_substitute(args: &[OsString], common: &mut Common) -> Result<Substitute
     } else if exact {
         regex::escape(&find)
     } else {
-        find.split_whitespace()
+        // Whitespace at either end of --find matches the indent or spacing
+        // there, so the match spans what --with will stand in for.
+        let words = find
+            .split_whitespace()
             .map(regex::escape)
             .collect::<Vec<_>>()
-            .join(r"\s+")
+            .join(r"\s+");
+        let lead = if find.starts_with(char::is_whitespace) {
+            r"[ \t]*"
+        } else {
+            ""
+        };
+        let trail = if find.ends_with(char::is_whitespace) {
+            r"[ \t]*"
+        } else {
+            ""
+        };
+        format!("{lead}{words}{trail}")
     };
     let pattern = regex::RegexBuilder::new(&pattern)
         .multi_line(true)
@@ -2035,7 +2117,10 @@ fn run_substitute(
     } = step;
     let doc = loaded.doc();
     let scopes = match (&selector, &lines) {
-        (Some(selector), _) => vec![doc.blocks[doc.resolve(selector)?].range.clone()],
+        (Some(selector), _) => vec![match doc.resolve_target(selector)? {
+            Selected::Block(index) => doc.blocks[index].range.clone(),
+            Selected::Line(line) => line,
+        }],
         (_, Some(lines)) => line_ranges(&doc.src, lines)?,
         _ => std::iter::once(0..doc.src.len()).collect(),
     };
@@ -2076,7 +2161,7 @@ fn run_substitute(
     }
     let mut splices = found;
     if rewrap {
-        let width = resolve_width(common.width, &loaded.path)?;
+        let width = resolve_width(common.width, loaded)?;
         let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
         splices = rewrap_replaced(loaded, splices, &ctx)?;
     }

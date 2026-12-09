@@ -765,12 +765,14 @@ plain style.
 
 A selector names a block by a path of `KIND:TEXT` steps, each searched inside
 the block the previous step found. `KIND` is `heading`, `head1` to `head6`,
-`list`, `item` or `para`. `TEXT` matches the start of the block's text with
-whitespace collapsed and list markers and checkboxes ignored; when no block
+`list`, `item`, `para` or `line`. `TEXT` matches the start of the block's text
+with whitespace collapsed and list markers and checkboxes ignored; when no block
 starts with it, a block containing it matches, so `heading:Block model` finds
-`3. Block model`. A number picks the Nth block of that kind instead. Every step
-must match exactly one block; otherwise the command fails and lists the
-candidates with their line numbers.
+`3. Block model`. A number picks the Nth block of that kind instead. A last step
+of `line:TEXT` names the one line starting with, or else containing, `TEXT`,
+such as `line:7.011`, for the actions `--lines` takes. Every step must match
+exactly one block; otherwise the command fails and lists the candidates with
+their line numbers.
 
 ```sh
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \
@@ -816,14 +818,15 @@ cli-compose-text edit Changes --lines 14-15 --expect 'configured archiver' \
 ```
 
 `substitute` replaces text. A space in `--find` matches any run of whitespace,
-line breaks and indentation included, so a phrase is found where it was wrapped;
-`--exact` turns that off and `--word` matches whole words only. `--regex` reads
-`--find` as a regular expression in which `^` and `$` match at each line, and
-`--with` fills in `$1` or `${name}` from the match. `--ignore-case` works in
-either mode. One match is required unless `--all` or `--count N` is given;
-otherwise the matches are listed with their line numbers. `--at` and `--lines`
-limit the search, and `--reflow` rewraps the paragraphs and items the
-replacements changed.
+line breaks and indentation included, so a phrase is found where it was wrapped,
+and spaces at the start or end of `--find` take in the indent or spacing there,
+so `--with` replaces it exactly; `--exact` turns that off and `--word` matches
+whole words only. `--regex` reads `--find` as a regular expression in which `^`
+and `$` match at each line, and `--with` fills in `$1` or `${name}` from the
+match. `--ignore-case` works in either mode. One match is required unless
+`--all` or `--count N` is given; otherwise the matches are listed with their
+line numbers. `--at` and `--lines` limit the search, and `--reflow` rewraps the
+paragraphs and items the replacements changed.
 
 ```sh
 cli-compose-text substitute Changes --find 'configure-time AR' \
@@ -870,7 +873,8 @@ before and after. For POD it reads the file as Pod::Simple does, so text after
 are.
 
 The margin comes from `--wrap-width`, then the file's `.editorconfig`
-`max_line_length`, then `wrap_width` in `~/.compose-commit.toml`, then 72. Run
+`max_line_length`, then `wrap_width` in `~/.compose-commit.toml` or 72, widened
+to the file's own margin when its prose is wrapped wider. Run
 `cli-compose-text --help=documents` for the full reference.
 
 ## How this interacts with Git
