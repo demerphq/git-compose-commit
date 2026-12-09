@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use super::markdown::{columns, heading_text, item_info};
-use super::{normalize, Block, Kind, Marker};
+use super::{normalize, Block, ItemInfo, Kind, Marker};
 
 struct Line {
     start: usize,
@@ -91,11 +91,42 @@ pub(crate) fn parse(src: &str) -> (Vec<Block>, Vec<usize>) {
             i = end;
             continue;
         }
+        // Quoted mail text: rewrapped inside its "> " prefix as a whole, never
+        // joined to the prose around it.
+        if trimmed.starts_with('>') {
+            let end = (i..lines.len())
+                .find(|&j| !src[lines[j].start..lines[j].end].trim().starts_with('>'))
+                .unwrap_or(lines.len());
+            opaque(&mut b, &lines, i..end);
+            running = None;
+            after_blank = false;
+            i = end;
+            continue;
+        }
+        // A mail signature runs to the end of the file; a bare "--" line
+        // without the trailing space only to the next blank line.
+        if text.trim_end_matches('\n') == "-- " || (after_blank && trimmed == "--") {
+            let end = if trimmed.len() < text.trim_end_matches('\n').len() {
+                lines.len()
+            } else {
+                (i..lines.len())
+                    .find(|&j| lines[j].blank)
+                    .unwrap_or(lines.len())
+            };
+            opaque(&mut b, &lines, i..end);
+            running = None;
+            after_blank = false;
+            i = end;
+            continue;
+        }
         if after_blank || running.is_none() {
             let group_end = (i..lines.len())
                 .find(|&j| lines[j].blank)
                 .unwrap_or(lines.len());
-            if (i..group_end).any(|j| drawn(src[lines[j].start..lines[j].end].trim())) {
+            let group: Vec<&str> = (i..group_end)
+                .map(|j| &src[lines[j].start..lines[j].end])
+                .collect();
+            if group.iter().any(|line| drawn(line.trim())) || aligned(&group) {
                 opaque(&mut b, &lines, i..group_end);
                 running = None;
                 after_blank = false;
@@ -112,12 +143,37 @@ pub(crate) fn parse(src: &str) -> (Vec<Block>, Vec<usize>) {
             i += 1;
             continue;
         }
-        let info = item_info(src, line.start).filter(|info| {
-            // An ordered marker only interrupts prose when it starts a list
-            // at 1 or continues an open one, as in markdown.
-            let in_prose = running.is_some_and(|index| b.blocks[index].kind == Kind::Para);
-            !matches!(info.marker, Marker::Number(number, _) if in_prose && number != 1 && b.frames.is_empty())
-        });
+        // A line set out in columns, such as a Changes entry's version and
+        // date, whose text column the lines below take as their indent: a
+        // heading of its own, not the start of a paragraph.
+        if lines
+            .get(i + 1)
+            .is_some_and(|next| !next.blank && next.indent > 0 && gaps(text).contains(&next.indent))
+        {
+            opaque(&mut b, &lines, i..i + 1);
+            running = None;
+            after_blank = false;
+            i += 1;
+            continue;
+        }
+        let info = item_info(src, line.start)
+            .or_else(|| label_item(src, line.start))
+            .filter(|info| {
+                // An ordered marker only interrupts prose when it starts a
+                // list at 1, a or i, or continues an open one, as in markdown.
+                let in_prose = running.is_some_and(|index| b.blocks[index].kind == Kind::Para);
+                let first = match info.marker {
+                    Marker::Number(number, _) => number == 1,
+                    Marker::Label => {
+                        let label = src[info.marker_offset..info.text_offset]
+                            .trim()
+                            .trim_matches(['(', ')', '.']);
+                        matches!(label, "a" | "A" | "i" | "I" | "1")
+                    }
+                    _ => true,
+                };
+                first || !in_prose || !b.frames.is_empty()
+            });
         if let Some(info) = info {
             let marker_col = info.indent;
             // Close items whose marker is right of this one; a marker at an
@@ -211,6 +267,93 @@ fn lines(src: &str) -> Vec<Line> {
             blank: body.trim().is_empty(),
         });
         start = end;
+    }
+    found
+}
+
+/// A plain-text item marker markdown does not know: a letter or roman
+/// numeral as in "a)" or "(iv)", or a number in parentheses as in "(2)".
+/// A capital letter followed by a full stop is too often an initial.
+fn label_item(src: &str, offset: usize) -> Option<ItemInfo> {
+    let line_end = src[offset..].find('\n').map_or(src.len(), |i| offset + i);
+    let body = &src[offset..line_end];
+    let rest = body.trim_start_matches([' ', '\t']);
+    let marker_offset = offset + body.len() - rest.len();
+    let (label, marker_len) = if let Some(inner) = rest.strip_prefix('(') {
+        let close = inner.find(')')?;
+        (&inner[..close], close + 2)
+    } else {
+        let close = rest.find([')', '.'])?;
+        let label = &rest[..close];
+        if rest[close..].starts_with('.') && !label.chars().all(|ch| ch.is_ascii_lowercase()) {
+            return None;
+        }
+        (label, close + 1)
+    };
+    let letter = label.len() == 1 && label.chars().all(|ch| ch.is_ascii_alphabetic());
+    let roman = (1..=4).contains(&label.len()) && label.chars().all(|ch| "ivx".contains(ch));
+    let number = rest.starts_with('(')
+        && (1..=3).contains(&label.len())
+        && label.chars().all(|ch| ch.is_ascii_digit());
+    if !(letter || roman || number) {
+        return None;
+    }
+    let after = &rest[marker_len..];
+    let spaces = after.chars().take_while(|ch| *ch == ' ').count();
+    if spaces == 0 || after.trim().is_empty() {
+        return None;
+    }
+    let spaces = if spaces > 4 { 1 } else { spaces };
+    Some(ItemInfo {
+        marker: Marker::Label,
+        indent: columns(&src[offset..marker_offset]),
+        marker_width: marker_len + spaces,
+        checkbox: None,
+        inline_text: true,
+        marker_offset,
+        text_offset: marker_offset + marker_len + spaces,
+    })
+}
+
+/// Whether a group of lines sets words in columns, as a table or a list
+/// of names and values does: two lines whose text resumes at the same
+/// column after a run of spaces. Two spaces after a full stop are a
+/// sentence gap, not a column.
+fn aligned(group: &[&str]) -> bool {
+    let mut seen: Vec<usize> = Vec::new();
+    for line in group {
+        let here = gaps(line);
+        if here.iter().any(|column| seen.contains(column)) {
+            return true;
+        }
+        seen.extend(here);
+    }
+    false
+}
+
+/// The columns where a line's text resumes after a run of two or more
+/// spaces inside it, leaving out two-space gaps after sentences.
+fn gaps(line: &str) -> Vec<usize> {
+    let line = line.trim_end();
+    let text = line.trim_start();
+    let lead = columns(&line[..line.len() - text.len()]);
+    let chars: Vec<char> = text.chars().collect();
+    let mut found = Vec::new();
+    let mut j = 0;
+    while j < chars.len() {
+        if chars[j] != ' ' {
+            j += 1;
+            continue;
+        }
+        let start = j;
+        while j < chars.len() && chars[j] == ' ' {
+            j += 1;
+        }
+        let run = j - start;
+        let sentence = run == 2 && start > 0 && ".?!".contains(chars[start - 1]);
+        if run >= 2 && !sentence && j < chars.len() {
+            found.push(lead + j);
+        }
     }
     found
 }

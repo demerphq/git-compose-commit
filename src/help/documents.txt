@@ -19,8 +19,12 @@ for block selectors, composed content and rewrapping, and source code rewraps
 its comments without it: line edits with --raw, deletes, moves to a line and
 substitute without --reflow work on any file. Plain text is read line by line:
 list markers count at any indent, with continuation lines under the item text,
-while rules, boxed banners, tables and drawings are left alone. New text in it
-is written plain.
+and rewrapping keeps a paragraph's first-line and continuation indents apart,
+as fmt does. Markers such as a) and (iv) count as items. Quoted mail is
+rewrapped inside its > prefixes, one depth at a time. Rules, boxed banners,
+tables, text set in columns, lines of code, a mail signature, and a header
+such as a Changes entry's version and date, with the entry indented under the
+date, are left alone. New text in it is written plain.
 
 SELECTORS
 

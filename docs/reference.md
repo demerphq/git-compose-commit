@@ -760,8 +760,13 @@ rewrapping, and source code rewraps its comments without it. Line edits with
 `--raw`, deletes, moves to a line, and `substitute` without `--reflow` work on
 any file. Plain text, such as a commit message or a Perl Changes file, is read
 line by line: a list marker counts at any indent, with its continuation lines
-under the item text, and rules, boxed banners, tables and drawings are left
-alone. New text in it is written in the composer's plain style.
+under the item text, and rewrapping keeps a paragraph's first-line and
+continuation indents apart, as `fmt` does. Markers such as `a)` and `(iv)` count
+as items. Quoted mail is rewrapped inside its `>` prefixes, one depth at a time.
+Rules, boxed banners, tables, text set in columns, lines of code, a mail
+signature, and a header such as a `Changes` entry's version and date, with the
+entry indented under the date, are left alone. New text in it is written in the
+composer's plain style.
 
 A selector names a block by a path of `KIND:TEXT` steps, each searched inside
 the block the previous step found. `KIND` is `heading`, `head1` to `head6`,

@@ -20,6 +20,9 @@ pub(crate) enum Style {
     /// "//" to the end of the line, and "/* ... */" blocks: C, C++, XS,
     /// Rust, Go, Java, JavaScript.
     Slash,
+    /// "> " quoting in plain text, as mail and news quote what they reply
+    /// to. Each depth of quoting is a run of its own.
+    Quote,
 }
 
 /// The comment style a file's extension implies, if it is source code.
@@ -145,6 +148,18 @@ fn line_marker(style: Style, rest: &str) -> Option<&str> {
             let slashes = rest.len() - rest.trim_start_matches('/').len();
             let bang = usize::from(rest[slashes..].starts_with('!'));
             Some(&rest[..slashes + bang])
+        }
+        Style::Quote => {
+            // ">", ">>" or "> >": the quote marks and the spaces between them.
+            let mut end = 0;
+            for (at, ch) in rest.char_indices() {
+                match ch {
+                    '>' => end = at + 1,
+                    ' ' => {}
+                    _ => break,
+                }
+            }
+            (end > 0).then(|| &rest[..end])
         }
     }
 }
@@ -378,7 +393,7 @@ fn block_run(lines: &[Line], first: usize) -> Option<(Run, usize)> {
 
 /// Whether a line reads as code rather than prose: it ends a statement or
 /// opens or closes a block, and has code punctuation in it.
-fn code_like(line: &str) -> bool {
+pub(crate) fn code_like(line: &str) -> bool {
     let line = line.trim();
     line.ends_with(['{', '}', ';']) && line.contains(['=', '(', ')', '{', '}', '$', '@', '[', ']'])
 }

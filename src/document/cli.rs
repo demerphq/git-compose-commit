@@ -110,6 +110,11 @@ impl Loaded {
                     || !(known_extension(&extension) || perl_source)
             }
         };
+        // Plain text quotes mail as a comment marks its lines.
+        let comment_style = match comment_style {
+            None if plain => Some(comments::Style::Quote),
+            style => style,
+        };
         let format = match format {
             Some(Format::Markdown) => DocFormat::Markdown,
             Some(Format::Pod) => DocFormat::Pod,
@@ -1039,6 +1044,17 @@ fn rewrap_lines(
                 })
                 .collect(),
         };
+        // Plain text has no code markup: a paragraph or item holding a line
+        // of code is left as it is.
+        let targets: Vec<usize> = targets
+            .into_iter()
+            .filter(|&index| {
+                !doc.plain
+                    || !doc.src[doc.blocks[index].own.clone()]
+                        .lines()
+                        .any(comments::code_like)
+            })
+            .collect();
         reflow_splices(doc, &targets, ctx)?
     };
     if let Some(style) = loaded.comments {
@@ -1218,7 +1234,7 @@ fn pod_item(marker: Marker, number: usize, group: &[ListEntry], ctx: &RenderCtx)
         _ => entry.text.clone(),
     };
     let mut parts = match marker {
-        Marker::Definition => vec![format!("=item {}", super::normalize(&text))],
+        Marker::Definition | Marker::Label => vec![format!("=item {}", super::normalize(&text))],
         Marker::Bullet(_) => vec!["=item *".to_owned(), ctx.wrap(&text, ctx.width)],
         Marker::Number(_, '.') => vec![format!("=item {number}."), ctx.wrap(&text, ctx.width)],
         Marker::Number(..) => vec![format!("=item {number}"), ctx.wrap(&text, ctx.width)],
@@ -1241,12 +1257,17 @@ fn pod_item(marker: Marker, number: usize, group: &[ListEntry], ctx: &RenderCtx)
 fn continuation_indent(doc: &Doc, item: usize) -> usize {
     let block = &doc.blocks[item];
     if let Some(second) = doc.src[block.own.clone()].lines().nth(1) {
-        let indent = second.len() - second.trim_start_matches(' ').len();
+        let indent = display_width(&second[..second.len() - second.trim_start().len()]);
         if indent > 0 {
             return indent;
         }
     }
     let info = block.item.as_ref().expect("an item");
+    if doc.plain {
+        // Under the text as it shows, with a tab before the marker too.
+        let line_start = doc.src[..block.own.start].rfind('\n').map_or(0, |i| i + 1);
+        return display_width(&doc.src[line_start..info.text_offset]);
+    }
     info.indent + info.marker_width
 }
 
@@ -1475,7 +1496,7 @@ fn replace_item_text(
                     Marker::Bullet(_) => "* ".to_owned(),
                     Marker::Number(number, '.') => format!("{number}. "),
                     Marker::Number(number, _) => format!("{number} "),
-                    Marker::Definition => String::new(),
+                    Marker::Definition | Marker::Label => String::new(),
                 };
                 return Ok(Splice {
                     range: block.own.clone(),
@@ -1663,7 +1684,10 @@ pub(super) fn reflow_candidates(doc: &Doc, targets: &[usize], ctx: &RenderCtx) -
         }
         let rendered = match (doc.format, block.kind) {
             (DocFormat::Markdown, Kind::Item) => {
-                let text_start = markdown::item_text_start(&doc.src, block.range.start);
+                let text_start = match &block.item {
+                    Some(info) if doc.plain => info.text_offset,
+                    _ => markdown::item_text_start(&doc.src, block.range.start),
+                };
                 let prefix = &doc.src[own.start..text_start];
                 if prefix.contains('\n') {
                     continue;
@@ -1672,6 +1696,19 @@ pub(super) fn reflow_candidates(doc: &Doc, targets: &[usize], ctx: &RenderCtx) -
                 format!(
                     "{}\n",
                     hang_wrap(ctx, prefix, continuation, &doc.src[text_start..own.end])
+                )
+            }
+            // Plain text keeps a paragraph's first-line and continuation
+            // indents apart, as fmt does: a hanging or indented first line
+            // stays so.
+            (DocFormat::Markdown, Kind::Para) if doc.plain && lines.len() > 1 => {
+                let indent = leading_whitespace(doc, index);
+                let second = lines[1];
+                let continuation =
+                    display_width(&second[..second.len() - second.trim_start().len()]);
+                format!(
+                    "{}\n",
+                    hang_wrap(ctx, &indent, continuation, source.trim_start())
                 )
             }
             (DocFormat::Markdown, _) => {
@@ -1795,8 +1832,13 @@ fn check(args: &[OsString]) -> Result<ExitCode, String> {
         };
         if let (Some(style), Some(width)) = (loaded.comments, width) {
             for (line, columns) in comments::long_lines(&doc.src, style, loaded.perl, width) {
+                let what = if style == comments::Style::Quote {
+                    "quoted"
+                } else {
+                    "comment"
+                };
                 problems.push(format!(
-                    "{line}: comment line is {columns} columns, past the {width}-column margin"
+                    "{line}: {what} line is {columns} columns, past the {width}-column margin"
                 ));
             }
         }
@@ -1864,9 +1906,10 @@ pub(super) fn check_doc(doc: &Doc, width: Option<usize>) -> Vec<String> {
             let block = &doc.blocks[index];
             let mut offset = block.own.start;
             let text_start = match (doc.format, block.kind) {
-                (DocFormat::Markdown, Kind::Item) => {
-                    markdown::item_text_start(&doc.src, block.range.start)
-                }
+                (DocFormat::Markdown, Kind::Item) => match &block.item {
+                    Some(info) if doc.plain => info.text_offset,
+                    _ => markdown::item_text_start(&doc.src, block.range.start),
+                },
                 _ => block.own.start,
             };
             for line in doc.src[block.own.clone()].split_inclusive('\n') {

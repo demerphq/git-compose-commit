@@ -1533,7 +1533,19 @@ fn wrap_paragraph(text: &str) -> String {
 }
 
 fn display_width(text: &str) -> usize {
-    UnicodeWidthStr::width(text)
+    if !text.contains('\t') {
+        return UnicodeWidthStr::width(text);
+    }
+    // A tab reaches the next stop of eight, as a terminal shows it.
+    let mut width = 0;
+    for ch in text.chars() {
+        width = if ch == '\t' {
+            (width / 8 + 1) * 8
+        } else {
+            width + unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)
+        };
+    }
+    width
 }
 
 fn pad_left_aligned(text: &str, width: usize) -> String {
@@ -3721,6 +3733,31 @@ fn format_fields(fields: &[(String, String)], ctx: &RenderCtx) -> String {
 /// the rest even when the prefix is wider than the continuation indent.
 fn hang_wrap(ctx: &RenderCtx, prefix: &str, continuation: usize, text: &str) -> String {
     let prefix_width = display_width(prefix);
+    if prefix_width < continuation {
+        // The first line has more room than the rest: fill it on its own,
+        // then wrap what is left under the continuation indent.
+        let first = ctx.wrap(text, ctx.width.saturating_sub(prefix_width).max(1));
+        let first = first.lines().next().unwrap_or("");
+        let words = first.split_whitespace().count();
+        let mut rest = text.trim_start();
+        for _ in 0..words {
+            let word = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            rest = rest[word..].trim_start();
+        }
+        let mut output = format!("{prefix}{first}").trim_end().to_owned();
+        if !rest.is_empty() {
+            let indent = " ".repeat(continuation);
+            for line in ctx
+                .wrap(rest, ctx.width.saturating_sub(continuation))
+                .lines()
+            {
+                output.push('\n');
+                output.push_str(&indent);
+                output.push_str(line);
+            }
+        }
+        return output;
+    }
     let extra = prefix_width.saturating_sub(continuation);
     // A placeholder word stands in for the part of the prefix that is wider
     // than the continuation indent, so one wrap width serves every line.

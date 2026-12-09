@@ -46,6 +46,8 @@ pub(crate) enum Marker {
     Number(usize, char),
     /// A POD =item with a label instead of a bullet or number.
     Definition,
+    /// A plain-text marker such as "a)" or "(iv)", kept as the file has it.
+    Label,
 }
 
 #[derive(Clone, Debug)]

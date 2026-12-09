@@ -2,7 +2,7 @@
 name: cli-compose-documents
 description: Edit existing files from the command line instead of sed or perl -i - replace, insert, delete or move a block, line or line range; find and replace literally or by regex in one file or across git-tracked files; apply several edits atomically; check widths or rewrap prose in plain, markdown or POD files and comments in source code.
 metadata:
-  version: "7"
+  version: "8"
 ---
 
 # Edit existing files: prose, Changes, markdown, POD and source
@@ -71,16 +71,21 @@ and --diff go before the first step.
 
 The extension sets the format: .md for markdown, .pod for POD, .pm, .pl and .t
 for POD inside Perl, and .txt or none, as with Changes, for plain text, which is
-read line by line with list markers at any indent. --format markdown, pod or
-plain overrides it. Other files need --format only for block selectors, composed
+read line by line with list markers, a) and (iv) among them, at any indent.
+Rewrapping plain text keeps a paragraph's first-line and continuation indents
+apart and rewraps quoted mail inside its > prefixes; columns, code lines,
+signatures and a header such as a Changes entry's version and date, with the
+entry indented under the date, are left alone. --format markdown, pod or plain
+overrides it. Other files need --format only for block selectors, composed
 content and rewrapping, and source code rewraps its comments without it.
 
 The margin is --wrap-width N, else .editorconfig max_line_length, else
 wrap_width from ~/.compose-commit.toml or 72, widened to the file's own margin
-when its prose is wrapped wider. cli-compose-text check FILE reports prose lines
-past it, and for POD the verbatim lines podcheck rejects. Use reflow with --at
-or --lines to refill text after editing it by hand. reflow FILE, or --all,
-rewraps only paragraphs with a line past the margin and leaves the rest alone.
+when its prose is wrapped wider. cli-compose-text check FILE reports prose,
+comment and quoted lines past it, and for POD the verbatim lines podcheck
+rejects. Use reflow with --at or --lines to refill text after editing it by
+hand. reflow FILE, or --all, rewraps only paragraphs with a line past the margin
+and leaves the rest alone.
 
 ## Comments in source code
 
@@ -97,6 +102,7 @@ fixes comments with a line past the margin.
 
 ## Limits
 
-Moves keep their indent. Nothing understands code structure, so select a
-function body or a braced block by --lines or with --find on its exact text.
-Run cli-compose-text --help=documents for the full reference.
+Moves keep their indent. An item added beside one marked a) or (iv) takes a
+bullet, not the next letter. Nothing understands code structure, so select a
+function body or a braced block by --lines or with --find on its exact text. Run
+cli-compose-text --help=documents for the full reference.

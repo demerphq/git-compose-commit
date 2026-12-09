@@ -1360,3 +1360,72 @@ fn reflowing_a_whole_file_keeps_comments_that_fit() {
         "{diff}"
     );
 }
+
+#[test]
+fn quoted_mail_rewraps_inside_its_prefix() {
+    let dir = Scratch::new();
+    dir.write(
+        "mail.txt",
+        "On Tue, Bob wrote:\n> I think that the proposal is broadly fine but there are a few things that I would want to see changed.\n> In particular the error handling\n> is weak.\n>> Alice wrote: we should never ship code that has not been reviewed by two people.\n\nI agree with this, mostly, though the details matter a great deal here.\n\n-- \nYves\n",
+    );
+    let check = dir.run(&["check", "mail.txt", "--wrap-width", "60"]);
+    assert!(
+        String::from_utf8_lossy(&check.stdout).contains(":2: quoted line is 104 columns"),
+        "{check:?}"
+    );
+    dir.ok(&["reflow", "mail.txt", "--lines", "1-$", "--wrap-width", "60"]);
+    // Each depth of quoting wraps on its own, and the signature is kept.
+    assert_eq!(
+        dir.read("mail.txt"),
+        "On Tue, Bob wrote:\n> I think that the proposal is broadly fine but there are a\n> few things that I would want to see changed. In particular\n> the error handling is weak.\n>> Alice wrote: we should never ship code that has not been\n>> reviewed by two people.\n\nI agree with this, mostly, though the details matter a great\ndeal here.\n\n-- \nYves\n"
+    );
+}
+
+#[test]
+fn plain_text_keeps_columns_and_version_headers() {
+    let dir = Scratch::new();
+    dir.write(
+        "Changes",
+        "0.17    Wed Nov 1 2017\n        Fix a bug with ignored rows in MySQL2, thanks to a contributor who found it.\n\nName:     Value here\nOther:    Another value that is long enough to pass the margin of sixty columns\n",
+    );
+    dir.ok(&["reflow", "Changes", "--lines", "1-$", "--wrap-width", "60"]);
+    assert_eq!(
+        dir.read("Changes"),
+        "0.17    Wed Nov 1 2017\n        Fix a bug with ignored rows in MySQL2, thanks to a\n        contributor who found it.\n\nName:     Value here\nOther:    Another value that is long enough to pass the margin of sixty columns\n"
+    );
+}
+
+#[test]
+fn plain_text_lettered_items_and_hanging_indents() {
+    let dir = Scratch::new();
+    dir.write(
+        "notes.txt",
+        "5. Update the documentation for the new options added last week by the team.\n  a) the --width option\n  b) the --check option which reports what would change without changing anything.\n\nNOTE: a hanging paragraph whose first line has a label and the rest sits\n      under the text that follows the label, and it runs on past the margin.\n",
+    );
+    dir.ok(&[
+        "reflow",
+        "notes.txt",
+        "--lines",
+        "1-$",
+        "--wrap-width",
+        "60",
+    ]);
+    assert_eq!(
+        dir.read("notes.txt"),
+        "5. Update the documentation for the new options added last\n   week by the team.\n  a) the --width option\n  b) the --check option which reports what would change\n     without changing anything.\n\nNOTE: a hanging paragraph whose first line has a label and\n      the rest sits under the text that follows the label,\n      and it runs on past the margin.\n"
+    );
+}
+
+#[test]
+fn plain_text_tabs_reach_column_eight_and_code_stays() {
+    let dir = Scratch::new();
+    dir.write(
+        "Changes",
+        "\t- a tab before the marker counts to column eight, so this line is too long.\n\t- one still has to:\n\t    $dbh->do(\"set names utf8\"); $dbh->do(\"set character set utf8 please\");\n",
+    );
+    dir.ok(&["reflow", "Changes", "--lines", "1-$", "--wrap-width", "60"]);
+    assert_eq!(
+        dir.read("Changes"),
+        "\t- a tab before the marker counts to column eight, so\n          this line is too long.\n\t- one still has to:\n\t    $dbh->do(\"set names utf8\"); $dbh->do(\"set character set utf8 please\");\n"
+    );
+}
