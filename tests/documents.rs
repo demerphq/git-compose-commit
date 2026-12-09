@@ -1522,10 +1522,10 @@ fn edit_renumber_closes_up_the_list() {
         dir.read("steps.txt"),
         "Steps:\n\n  a) first\n  b) second\n  c) third\n"
     );
-    dir.write("steps.pod", "=over\n\n=item 1.\n\nOne.\n\n=back\n");
-    let refused = dir.run(&["reflow", "steps.pod", "--renumber"]);
+    dir.write("steps.c", "// 1. one\n// 3. two\nint x;\n");
+    let refused = dir.run(&["reflow", "steps.c", "--renumber"]);
     assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("--renumber works on markdown"),
+        String::from_utf8_lossy(&refused.stderr).contains("--renumber works on lists"),
         "{refused:?}"
     );
 }
@@ -1562,4 +1562,57 @@ fn find_ending_in_a_newline_takes_in_the_line_break() {
         "/* note */\nZ;\n",
     ]);
     assert_eq!(dir.read("b.c"), "/* note */\nZ;\n    y();\n");
+}
+
+#[test]
+fn renumber_works_in_pod() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.pod",
+        "=head1 Steps\n\n=over\n\n=item 1.\n\nOne.\n\n=item 3. Three\n\n=item 7\n\nSeven.\n\n=back\n\n=cut\n",
+    );
+    dir.ok(&["reflow", "a.pod", "--renumber"]);
+    assert_eq!(
+        dir.read("a.pod"),
+        "=head1 Steps\n\n=over\n\n=item 1.\n\nOne.\n\n=item 2. Three\n\n=item 3\n\nSeven.\n\n=back\n\n=cut\n"
+    );
+}
+
+#[test]
+fn promote_and_demote_move_a_whole_section() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.pod",
+        "=head1 NAME\n\nFoo\n\n=head2 Steps\n\nText.\n\n=head3 Deep\n\nText.\n\n=head1 OTHER\n\nx\n",
+    );
+    dir.ok(&["edit", "a.pod", "--at", "head2:Steps", "--promote"]);
+    assert_eq!(
+        dir.read("a.pod"),
+        "=head1 NAME\n\nFoo\n\n=head1 Steps\n\nText.\n\n=head2 Deep\n\nText.\n\n=head1 OTHER\n\nx\n"
+    );
+    let refused = dir.run(&["edit", "a.pod", "--at", "head1:NAME", "--promote"]);
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("level-1 heading cannot go up"),
+        "{refused:?}"
+    );
+    dir.write(
+        "b.md",
+        "# Title\n\nSub\n---\n\n## Two\n\n### Three\n\n# Next\n",
+    );
+    dir.ok(&["edit", "b.md", "--at", "heading:Two", "--promote"]);
+    dir.ok(&["edit", "b.md", "--at", "heading:Sub", "--promote"]);
+    dir.ok(&["edit", "b.md", "--at", "heading:Next", "--demote"]);
+    assert_eq!(
+        dir.read("b.md"),
+        "# Title\n\nSub\n===\n\n# Two\n\n## Three\n\n## Next\n"
+    );
+    let refused = dir.run(&[
+        "edit",
+        "b.md",
+        "--at",
+        "heading:Sub",
+        "--demote",
+        "--demote",
+    ]);
+    assert!(!refused.status.success());
 }

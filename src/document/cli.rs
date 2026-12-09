@@ -321,6 +321,9 @@ enum Action {
     Todo,
     MoveBefore,
     MoveAfter,
+    /// Raise or lower a heading's level, with every heading in its section.
+    Promote,
+    Demote,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -533,6 +536,8 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
             "--reflow" => Some(Action::Reflow),
             "--done" => Some(Action::Done),
             "--todo" => Some(Action::Todo),
+            "--promote" => Some(Action::Promote),
+            "--demote" => Some(Action::Demote),
             _ => None,
         };
         if let Some(chosen) = chosen {
@@ -648,7 +653,11 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
         return Err("--subtree only applies to --replace".into());
     }
     if lines.is_some()
-        && (subtree || matches!(action, Action::Append | Action::Done | Action::Todo))
+        && (subtree
+            || matches!(
+                action,
+                Action::Append | Action::Done | Action::Todo | Action::Promote | Action::Demote
+            ))
     {
         return Err(
             "--lines takes --show, --replace, --before, --after, --delete or --reflow".into(),
@@ -673,8 +682,8 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
     let renumber = step.renumber;
     match run_edit_step(step, common, loaded)? {
         Outcome::Splices(splices) if renumber => {
-            if loaded.format == DocFormat::Pod || loaded.code {
-                return Err("--renumber works on markdown and plain text lists".into());
+            if loaded.code {
+                return Err("--renumber works on lists in markdown, POD and plain text".into());
             }
             Ok(Outcome::Splices(follow_up(
                 loaded,
@@ -833,6 +842,9 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
         }
         Action::Delete => vec![delete(&doc, target)],
         Action::Done | Action::Todo => vec![mark(&doc, target, action == Action::Done)?],
+        Action::Promote | Action::Demote => {
+            shift_headings(&doc, target, if action == Action::Promote { -1 } else { 1 })?
+        }
         Action::Reflow => reflow_splices(&doc, &doc.prose_within(target), &ctx)?,
         _ => {
             let sections = parsed.expect("content was parsed").sections;
@@ -1630,7 +1642,7 @@ fn append_child_items(
     }
 }
 
-const ACTION_CHOICES: &str = "choose one of --show, --replace, --before, --after, --append, --delete, --reflow, --done, --todo, --move-before or --move-after";
+const ACTION_CHOICES: &str = "choose one of --show, --replace, --before, --after, --append, --delete, --reflow, --done, --todo, --promote, --demote, --move-before or --move-after";
 
 /// Tick or clear an item's checkbox, adding one if it has none, without
 /// touching the item's text.
@@ -1865,8 +1877,8 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
         None => rewrap_lines(&loaded, doc, ranges.as_deref(), &ctx),
     };
     let splices = if renumber {
-        if doc.format == DocFormat::Pod || loaded.code {
-            return Err("--renumber works on markdown and plain text lists".into());
+        if loaded.code {
+            return Err("--renumber works on lists in markdown, POD and plain text".into());
         }
         let lists = match (block, &ranges) {
             (Some(index), _) => lists_within(&doc, index),
@@ -2608,6 +2620,72 @@ fn follow_up(
     Ok(result)
 }
 
+/// Move a heading and every heading in its section `by` levels, -1 to
+/// promote and 1 to demote, so the section keeps its shape.
+fn shift_headings(doc: &Doc, index: usize, by: isize) -> Result<Vec<Splice>, String> {
+    let Kind::Heading(_) = doc.blocks[index].kind else {
+        return Err("--promote and --demote take a heading".into());
+    };
+    let mut headings = Vec::new();
+    let mut stack = vec![index];
+    while let Some(block) = stack.pop() {
+        if let Kind::Heading(level) = doc.blocks[block].kind {
+            headings.push((block, level));
+            stack.extend(doc.blocks[block].children.iter().copied());
+        }
+    }
+    let mut splices = Vec::new();
+    for (block, level) in headings {
+        let wanted = level as isize + by;
+        let line = doc.line_of(doc.blocks[block].own.start);
+        if !(1..=6).contains(&wanted) {
+            return Err(format!(
+                "line {line}: a level-{level} heading cannot go {} a level",
+                if by < 0 { "up" } else { "down" }
+            ));
+        }
+        let wanted = wanted as usize;
+        let own = doc.blocks[block].own.clone();
+        let line_start = doc.src[..own.start].rfind('\n').map_or(0, |i| i + 1);
+        let text = &doc.src[line_start..own.end];
+        if doc.format == DocFormat::Pod {
+            // "=headN": the digit is the sixth byte.
+            let digit = line_start + text.find("=head").expect("a POD heading") + 5;
+            splices.push(Splice {
+                range: digit..digit + 1,
+                text: wanted.to_string(),
+            });
+            continue;
+        }
+        let lead = text.len() - text.trim_start_matches(' ').len();
+        let hashes = text[lead..].len() - text[lead..].trim_start_matches('#').len();
+        if hashes > 0 {
+            let start = line_start + lead;
+            splices.push(Splice {
+                range: start..start + hashes,
+                text: "#".repeat(wanted),
+            });
+            continue;
+        }
+        // A setext heading: its underline sets level 1 or 2.
+        let underline = text.trim_end().rsplit('\n').next().unwrap_or("");
+        let at = line_start + text.trim_end().len() - underline.len();
+        let rule = underline.trim();
+        if wanted > 2 || !(rule.chars().all(|ch| ch == '=') || rule.chars().all(|ch| ch == '-')) {
+            return Err(format!(
+                "line {line}: an underlined heading can only be level 1 or 2; write it with # first"
+            ));
+        }
+        let ch = if wanted == 1 { "=" } else { "-" };
+        splices.push(Splice {
+            range: at..at + underline.len(),
+            text: underline.replace(['=', '-'], ch),
+        });
+    }
+    splices.sort_by_key(|splice| splice.range.start);
+    Ok(splices)
+}
+
 /// The lists with an item on the given lines (1-based, inclusive).
 fn lists_touching(doc: &Doc, ranges: &[(usize, usize)]) -> Vec<usize> {
     doc.all_blocks()
@@ -2668,6 +2746,24 @@ fn renumber_splices(doc: &Doc, lists: &[usize]) -> Vec<Splice> {
         };
         for (position, &item) in items.iter().enumerate() {
             let info = doc.blocks[item].item.as_ref().expect("an item");
+            if doc.format == DocFormat::Pod {
+                // "=item 3." or "=item 3": only the number changes.
+                let after = info.marker_offset + "=item".len();
+                let rest = &doc.src[after..];
+                let at = after + rest.len() - rest.trim_start_matches([' ', '\t']).len();
+                let digits = doc.src[at..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .count();
+                let wanted = (start + position).to_string();
+                if digits > 0 && doc.src[at..at + digits] != wanted {
+                    splices.push(Splice {
+                        range: at..at + digits,
+                        text: wanted,
+                    });
+                }
+                continue;
+            }
             let current = marker_text(doc, item);
             let wanted = match label {
                 Some((style, _)) => match style.render(start + position) {

@@ -61,6 +61,9 @@ EDIT
   --reflow    Rewrap the prose inside the block
   --done      Tick a markdown item's checkbox, adding one if needed
   --todo      Clear a markdown item's checkbox, adding one if needed
+  --promote, --demote
+              Raise or lower a heading one level, with every heading in
+              its section; an underlined markdown heading stays at 1 or 2
   --move-before WHERE, --move-after WHERE
               Move the block, with everything nested in it, or the lines
               next to WHERE: a line number, $ for the last line, or a
