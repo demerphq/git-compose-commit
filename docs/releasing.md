@@ -21,12 +21,14 @@ No tap credentials or automatic publishing are configured.
    attribution and release notes, and commit the changes.
 2. Run formatting, Clippy, tests and `cargo package --locked`. Confirm the
    publishing account has ownership of the crate on crates.io.
-3. Run **Release artifacts** from GitHub Actions with `publish` unchecked.
-   It builds the five targets, smoke-tests each binary, validates archive
-   contents and SHA-256 checksums, and uploads a `validated-release` artifact.
-   It tests both installers, the cargo-binstall mappings, and the generated
-   Homebrew formula against local copies of the artifacts. The Homebrew test
-   uses a temporary runner-local tap. Inspect the artifacts as well. No tag is
+3. Run **Release artifacts** from GitHub Actions with `publish` unchecked. It
+   builds the five targets, smoke-tests each binary, validates archive contents
+   and SHA-256 checksums, and uploads a `validated-release` artifact. It tests
+   both installers, the cargo-binstall mappings, and the generated Homebrew
+   formula against local copies of the artifacts. The Homebrew test uses a
+   temporary runner-local tap on an Intel macOS runner, since Apple Silicon
+   runners can wait in the queue past the job's timeout; the Apple Silicon build
+   still smoke-tests its own binary. Inspect the artifacts as well. No tag is
    needed for this dry run and no GitHub Release is created.
 4. Inspect the generated `git-compose-commit.rb` formula. It uses the same
    validated archives; Graphviz is not a mandatory dependency. Publishing the

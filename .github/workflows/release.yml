@@ -251,7 +251,7 @@ jobs:
   homebrew-test:
     timeout-minutes: 15
     needs: validate
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
         with:
