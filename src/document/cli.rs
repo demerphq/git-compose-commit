@@ -209,10 +209,10 @@ fn resolve_width(explicit: Option<usize>, loaded: &Loaded) -> Result<Option<usiz
     ))
 }
 
-/// The margin a file's prose is wrapped at: the width of its widest
-/// wrapped line, a line of a paragraph or item other than its last. A
-/// single line well past the rest is a stray, not the margin, and a file
-/// with only a few wrapped lines has no margin worth following. The caller
+/// The margin a file's prose is wrapped at, judged from its wrapped
+/// lines: every line of a paragraph or item but its last. A few lines well
+/// past the rest are strays, not the margin, and a file with only a few
+/// wrapped lines has no margin worth following. The caller
 /// only ever widens its margin to this, so a file wrapped a little short of
 /// it is never rewrapped narrower.
 fn file_margin(doc: &Doc) -> Option<usize> {
@@ -233,11 +233,16 @@ fn file_margin(doc: &Doc) -> Option<usize> {
         return None;
     }
     widths.sort_unstable_by(|a, b| b.cmp(a));
-    let margin = if widths[0] - widths[1] <= 2 {
-        widths[0]
-    } else {
-        widths[1]
-    };
+    // The widest width that enough wrapped lines come within two columns
+    // of: a margin is reached again and again, a stray only now and then.
+    let needed = (widths.len() / 50).max(3);
+    let margin = widths.iter().enumerate().find_map(|(i, &width)| {
+        let near = widths[i..]
+            .iter()
+            .take_while(|&&other| other + 2 >= width)
+            .count();
+        (near >= needed).then_some(width)
+    })?;
     Some(margin).filter(|width| (20..=256).contains(width))
 }
 

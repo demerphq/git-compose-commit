@@ -1170,3 +1170,19 @@ fn line_steps_take_a_regex_and_work_on_any_file() {
     let error = dir.fails(&["edit", "x.h", "--at", "para:static", "--show"]);
     assert!(error.contains("cannot tell the format"), "{error}");
 }
+
+#[test]
+fn a_few_long_lines_do_not_set_the_margin() {
+    let dir = Scratch::new();
+    let item = "    * An entry wrapped at seventy-six columns like the others in\n      this file, which runs to two lines.\n";
+    let stray = "    * An old entry with a line well past the margin, written long ago by hand\n      and left alone.\n";
+    let mut text = String::from("1.01\n");
+    text.push_str(&item.repeat(6));
+    text.push_str(&stray.repeat(2));
+    dir.write("Changes", &text);
+    let output = dir.run(&["check", "Changes"]);
+    assert!(!output.status.success());
+    let report = String::from_utf8(output.stdout).expect("UTF-8 report");
+    assert!(report.contains("past the 72-column margin"), "{report}");
+    assert_eq!(report.lines().count(), 2, "{report}");
+}
