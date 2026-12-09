@@ -15,11 +15,12 @@ byte of the file is copied through unchanged. The format comes from the file
 extension: .md for markdown, .pod for POD, .pm, .pl and .t for POD embedded in
 Perl, and .txt or no extension at all, as with Changes or README, for plain
 text. --format markdown|pod|plain overrides it. Other files need --format only
-for block selectors, composed content and rewrapping: line edits with --raw,
-deletes, moves to a line and substitute without --reflow work on any file.
-Plain text is read line by line: list markers count at any indent, with
-continuation lines under the item text, while rules, boxed banners, tables and
-drawings are left alone. New text in it is written plain.
+for block selectors, composed content and rewrapping, and source code rewraps
+its comments without it: line edits with --raw, deletes, moves to a line and
+substitute without --reflow work on any file. Plain text is read line by line:
+list markers count at any indent, with continuation lines under the item text,
+while rules, boxed banners, tables and drawings are left alone. New text in it
+is written plain.
 
 SELECTORS
 
@@ -121,11 +122,11 @@ SUBSTITUTE
     cli-compose-text substitute Changes --find 'configure-time AR' \
       --with 'configure-time AR and RANLIB' --reflow
 
-  With several files, or --git, every match is replaced, --count N checks
-  the total, and binary files and files without a match are skipped.
-  Every file is searched before any is written, then each changed file
-  is reported on standard error. --at, --lines and --stdout take a single
-  file; --reflow rewraps only files whose format is known.
+  With several files, or --git, every match is replaced, --count N checks the
+  total, and binary files and files without a match are skipped. Every file is
+  searched before any is written, then each changed file is reported on
+  standard error. --at, --lines and --stdout take a single file; --reflow
+  rewraps only files whose format is known and the comments of source code.
 
 SUB
 
@@ -180,6 +181,15 @@ REFLOW
   and reported: for markdown, the rendered HTML; for POD, the paragraphs as
   Pod::Simple reads them, so text after =cut and data in a =begin region
   stay as they are.
+
+  In source code, such as .c, .h, .xs, .rs, .pl, .pm, .sh and .py files,
+  reflow, edit --reflow, substitute --reflow and check work on comments: each
+  run of # or // lines, and each /* */ block, is read as plain text inside its
+  prefixes, rewrapped to the margin less the prefix, and given its prefixes
+  back. Code is never touched. Comments holding POD, paragraphs of
+  commented-out code, tagged lines such as @param, and text indented or
+  aligned in columns are left as they are. Text that puts two spaces after its
+  sentences keeps them, in prose and comments alike.
 
 OPTIONS
 

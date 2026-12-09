@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use super::{
-    apply, editorconfig, markdown, names_a_line_only, unified_diff, whole_lines, Doc, DocFormat,
-    Kind, Marker, Selected, Splice,
+    apply, comments, editorconfig, markdown, names_a_line_only, unified_diff, whole_lines, Doc,
+    DocFormat, Kind, Marker, Selected, Splice,
 };
 use crate::Charset;
 use crate::{
@@ -61,6 +61,12 @@ struct Loaded {
     added_newline: bool,
     format: DocFormat,
     plain: bool,
+    /// How comments are written, for source code.
+    comments: Option<comments::Style>,
+    /// Perl source, whose comments stop at POD and __END__.
+    perl: bool,
+    /// Source code with no prose format: only its comments are prose.
+    code: bool,
 }
 
 impl Loaded {
@@ -89,6 +95,14 @@ impl Loaded {
             .unwrap_or("")
             .to_ascii_lowercase();
         let perl_source = matches!(extension.as_str(), "pm" | "pl" | "t" | "pmc");
+        // An explicit --format reads the whole file as that format, so only
+        // Perl, whose POD format is its own, keeps its comments then.
+        let comment_style = if format.is_none() || perl_source {
+            comments::style_for(&extension)
+        } else {
+            None
+        };
+        let code = format.is_none() && comment_style.is_some() && !perl_source;
         let plain = match format {
             Some(requested) => requested == Format::Plain,
             None => {
@@ -106,7 +120,7 @@ impl Loaded {
                 "md" | "markdown" | "mdown" | "mkd" | "txt" | "" => DocFormat::Markdown,
                 "pod" => DocFormat::Pod,
                 _ if perl_source => DocFormat::Pod,
-                _ if !needs_format => DocFormat::Markdown,
+                _ if !needs_format || code => DocFormat::Markdown,
                 _ => {
                     return Err(format!(
                         "cannot tell the format of {name}; pass --format markdown, pod or plain"
@@ -122,7 +136,22 @@ impl Loaded {
             added_newline,
             format,
             plain,
+            comments: comment_style,
+            perl: perl_source,
+            code,
         })
+    }
+
+    /// Refuse what needs a prose format, such as a block selector or
+    /// composed content, in source code.
+    fn require_structure(&self) -> Result<(), String> {
+        if self.code {
+            return Err(format!(
+                "cannot tell the format of {}; pass --format markdown, pod or plain, or select lines",
+                self.name
+            ));
+        }
+        Ok(())
     }
 
     fn doc(&self) -> Doc {
@@ -205,7 +234,7 @@ fn resolve_width(explicit: Option<usize>, loaded: &Loaded) -> Result<Option<usiz
     }
     let width = load_user_config()?.wrap_width.unwrap_or(WRAP_WIDTH);
     Ok(Some(
-        file_margin(&loaded.doc()).map_or(width, |margin| margin.max(width)),
+        file_margin(loaded).map_or(width, |margin| margin.max(width)),
     ))
 }
 
@@ -215,9 +244,14 @@ fn resolve_width(explicit: Option<usize>, loaded: &Loaded) -> Result<Option<usiz
 /// wrapped lines has no margin worth following. The caller
 /// only ever widens its margin to this, so a file wrapped a little short of
 /// it is never rewrapped narrower.
-fn file_margin(doc: &Doc) -> Option<usize> {
-    let mut widths: Vec<usize> = doc
-        .prose_blocks()
+fn file_margin(loaded: &Loaded) -> Option<usize> {
+    let doc = loaded.doc();
+    let prose = if loaded.code {
+        Vec::new()
+    } else {
+        doc.prose_blocks()
+    };
+    let mut widths: Vec<usize> = prose
         .into_iter()
         .flat_map(|index| {
             let lines: Vec<&str> = doc.src[doc.blocks[index].own.clone()].lines().collect();
@@ -229,6 +263,9 @@ fn file_margin(doc: &Doc) -> Option<usize> {
                 .collect::<Vec<_>>()
         })
         .collect();
+    if let Some(style) = loaded.comments {
+        widths.extend(comments::wrapped_widths(&doc.src, style, loaded.perl));
+    }
     if widths.len() < 4 {
         return None;
     }
@@ -637,7 +674,10 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
     let doc = loaded.doc();
     let target = match (&selector, &lines) {
         (Some(selector), _) => match doc.resolve_target(selector)? {
-            Selected::Block(index) => Target::Block(index),
+            Selected::Block(index) => {
+                loaded.require_structure()?;
+                Target::Block(index)
+            }
             Selected::Line(line) => Target::Lines(vec![line]),
         },
         (None, Some(lines)) => Target::Lines(line_ranges(&doc.src, lines)?),
@@ -663,6 +703,9 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
         }
     }
     if let Some(destination) = destination {
+        if !is_line_number(&destination) && !names_a_line_only(&destination) {
+            loaded.require_structure()?;
+        }
         let removed = match target {
             Target::Block(index) => delete(&doc, index).range,
             Target::Lines(ref spans) => spans[0].clone(),
@@ -677,6 +720,7 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
     }
     let width = resolve_width(common.width, loaded)?;
     let parsed = if takes_content && raw.is_empty() {
+        loaded.require_structure()?;
         Some(content(compose_args)?)
     } else {
         None
@@ -689,6 +733,18 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
         .as_ref()
         .map_or(Charset::Ascii, |parsed| parsed.charset);
     let ctx = render_ctx(&doc, width, charset, bullet);
+    if let (Target::Lines(spans), Action::Reflow) = (&target, action) {
+        let lines: Vec<(usize, usize)> = spans
+            .iter()
+            .map(|span| (doc.line_of(span.start), doc.line_of(span.end - 1)))
+            .collect();
+        return Ok(Outcome::Splices(rewrap_lines(
+            loaded,
+            &doc,
+            Some(&lines),
+            &ctx,
+        )?));
+    }
     let target = match target {
         Target::Block(index) => index,
         Target::Lines(_) if action == Action::Show => {
@@ -959,6 +1015,31 @@ fn prose_touching(doc: &Doc, ranges: &[(usize, usize)]) -> Vec<usize> {
         .collect()
 }
 
+/// Rewrap the prose and the comments on the given lines (1-based and
+/// inclusive), or everywhere when `ranges` is None. `doc` is the file or
+/// an edited copy of it.
+fn rewrap_lines(
+    loaded: &Loaded,
+    doc: &Doc,
+    ranges: Option<&[(usize, usize)]>,
+    ctx: &RenderCtx,
+) -> Result<Vec<Splice>, String> {
+    let mut splices = if loaded.code {
+        Vec::new()
+    } else {
+        let targets = match ranges {
+            Some(ranges) => prose_touching(doc, ranges),
+            None => doc.prose_blocks(),
+        };
+        reflow_splices(doc, &targets, ctx)?
+    };
+    if let Some(style) = loaded.comments {
+        splices.extend(comments::reflow(&doc.src, style, loaded.perl, ranges, ctx));
+    }
+    splices.sort_by_key(|splice| splice.range.start);
+    Ok(splices)
+}
+
 /// Render settings for content written into `doc`.
 pub(super) fn render_ctx(
     doc: &Doc,
@@ -977,6 +1058,7 @@ pub(super) fn render_ctx(
         },
         tool: Tool::Text,
         bullet,
+        double_space: crate::wrap::sentence_gaps(&doc.src).unwrap_or(false),
     }
 }
 
@@ -1644,18 +1726,26 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     let doc = loaded.doc();
     let width = resolve_width(common.width, &loaded)?;
     let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
-    let targets = if let Some(selector) = selector {
-        doc.prose_within(doc.resolve(&selector)?)
-    } else if let Some(lines) = lines {
-        let ranges: Vec<(usize, usize)> = line_ranges(&doc.src, &lines)?
+    let spans = match (&selector, &lines) {
+        (Some(selector), _) => match doc.resolve_target(selector)? {
+            Selected::Block(index) => {
+                loaded.require_structure()?;
+                let splices = reflow_splices(&doc, &doc.prose_within(index), &ctx)?;
+                common.finish(&loaded, &splices)?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Selected::Line(line) => Some(vec![line]),
+        },
+        (None, Some(lines)) => Some(line_ranges(&doc.src, lines)?),
+        (None, None) => None,
+    };
+    let ranges: Option<Vec<(usize, usize)>> = spans.map(|spans| {
+        spans
             .iter()
             .map(|span| (doc.line_of(span.start), doc.line_of(span.end - 1)))
-            .collect();
-        prose_touching(&doc, &ranges)
-    } else {
-        doc.prose_blocks()
-    };
-    let splices = reflow_splices(&doc, &targets, &ctx)?;
+            .collect()
+    });
+    let splices = rewrap_lines(&loaded, &doc, ranges.as_deref(), &ctx)?;
     common.finish(&loaded, &splices)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -1682,7 +1772,26 @@ fn check(args: &[OsString]) -> Result<ExitCode, String> {
         let loaded = Loaded::read(&file, common.format, true)?;
         let doc = loaded.doc();
         let width = resolve_width(common.width, &loaded)?;
-        for problem in check_doc(&doc, width) {
+        let mut problems = if loaded.code {
+            Vec::new()
+        } else {
+            check_doc(&doc, width)
+        };
+        if let (Some(style), Some(width)) = (loaded.comments, width) {
+            for (line, columns) in comments::long_lines(&doc.src, style, loaded.perl, width) {
+                problems.push(format!(
+                    "{line}: comment line is {columns} columns, past the {width}-column margin"
+                ));
+            }
+        }
+        problems.sort_by_key(|problem| {
+            problem
+                .split(':')
+                .next()
+                .and_then(|line| line.parse::<usize>().ok())
+                .unwrap_or(0)
+        });
+        for problem in problems {
             println!("{file}:{problem}");
             failed |= !problem.contains(": note: ");
         }
@@ -2127,7 +2236,10 @@ fn run_substitute(
     let doc = loaded.doc();
     let scopes = match (&selector, &lines) {
         (Some(selector), _) => vec![match doc.resolve_target(selector)? {
-            Selected::Block(index) => doc.blocks[index].range.clone(),
+            Selected::Block(index) => {
+                loaded.require_structure()?;
+                doc.blocks[index].range.clone()
+            }
             Selected::Line(line) => line,
         }],
         (_, Some(lines)) => line_ranges(&doc.src, lines)?,
@@ -2254,7 +2366,7 @@ fn rewrap_replaced(
             )
         })
         .collect();
-    let rewrapped = reflow_splices(&edited, &prose_touching(&edited, &touched), ctx)?;
+    let rewrapped = rewrap_lines(loaded, &edited, Some(&touched), ctx)?;
     // Map an edited offset outside every replacement back to the original.
     let original = |offset: usize| -> Option<usize> {
         let mut delta: isize = 0;
@@ -2269,15 +2381,47 @@ fn rewrap_replaced(
         }
         Some((offset as isize - delta) as usize)
     };
-    let mut result: Vec<Splice> = Vec::new();
+    // A rewrap that reaches into a replacement, as one of a paragraph the
+    // replacement wrote does, widens to take the whole replacement in, so
+    // both of its ends fall where the original has a place.
+    let mut regions: Vec<(Range<usize>, Vec<Splice>)> = Vec::new();
     for splice in rewrapped {
-        if let (Some(start), Some(end)) = (original(splice.range.start), original(splice.range.end))
-        {
-            result.push(Splice {
-                range: start..end,
-                text: splice.text,
-            });
+        let mut region = splice.range.clone();
+        loop {
+            let before = region.clone();
+            for range in &placed {
+                if range.start < region.end && region.start < range.end {
+                    region = region.start.min(range.start)..region.end.max(range.end);
+                }
+            }
+            if region == before {
+                break;
+            }
         }
+        match regions.last_mut() {
+            Some((last, inside)) if region.start < last.end => {
+                *last = last.start.min(region.start)..last.end.max(region.end);
+                inside.push(splice);
+            }
+            _ => regions.push((region, vec![splice])),
+        }
+    }
+    let mut result: Vec<Splice> = Vec::new();
+    for (region, inside) in regions {
+        let (Some(start), Some(end)) = (original(region.start), original(region.end)) else {
+            continue;
+        };
+        let local: Vec<Splice> = inside
+            .into_iter()
+            .map(|splice| Splice {
+                range: splice.range.start - region.start..splice.range.end - region.start,
+                text: splice.text,
+            })
+            .collect();
+        result.push(Splice {
+            range: start..end,
+            text: apply(&edited.src[region], &local),
+        });
     }
     for splice in splices {
         let covered = result.iter().any(|block| {

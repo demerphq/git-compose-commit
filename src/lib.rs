@@ -161,6 +161,9 @@ struct RenderCtx {
     format: Format,
     tool: Tool,
     bullet: Option<char>,
+    /// Two spaces after sentences in text that shows no spacing of its own,
+    /// as the file being edited writes them.
+    double_space: bool,
 }
 
 impl RenderCtx {
@@ -174,7 +177,12 @@ impl RenderCtx {
 
     /// Wrap prose to `width` columns, honouring the no-wrap setting.
     fn wrap(&self, text: &str, width: usize) -> String {
-        wrap::wrap(text, (!self.nowrap).then_some(width), self.hazards())
+        wrap::wrap(
+            text,
+            (!self.nowrap).then_some(width),
+            self.hazards(),
+            self.double_space,
+        )
     }
 }
 
@@ -4415,6 +4423,7 @@ fn compose_for(args: Vec<OsString>, tool: Tool) -> Result<(String, Vec<OsString>
         format: parsed.format,
         tool,
         bullet: parsed.bullet,
+        double_space: false,
     };
     let message = format_message(parsed.subject, parsed.sections, parsed.footers, &ctx)?;
     Ok((message, parsed.git_args))

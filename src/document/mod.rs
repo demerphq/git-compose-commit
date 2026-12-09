@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 pub(crate) mod cli;
+mod comments;
 mod editorconfig;
 mod markdown;
 mod plain;
@@ -219,6 +220,7 @@ impl Doc {
 
     /// The block a selector names; a selector ending in a line step is
     /// refused, since a line is not a block.
+    #[cfg(test)]
     pub(crate) fn resolve(&self, selector: &str) -> Result<usize, String> {
         match self.resolve_target(selector)? {
             Selected::Block(index) => Ok(index),
@@ -645,12 +647,70 @@ fn minimize(src: &str, splice: &Splice) -> Option<Splice> {
     })
 }
 
+/// Split a whole-line splice into the runs of lines it changes, leaving
+/// out lines it keeps, so a rewrapped comment's diff shows only the lines
+/// that moved. Large splices are only trimmed at their ends.
+fn split_unchanged(src: &str, splice: &Splice) -> Vec<Splice> {
+    let Some(splice) = minimize(src, splice) else {
+        return Vec::new();
+    };
+    let old: Vec<&str> = src[splice.range.clone()].split_inclusive('\n').collect();
+    let new: Vec<&str> = splice.text.split_inclusive('\n').collect();
+    if old.len() * new.len() > 1_000_000 || old.is_empty() || new.is_empty() {
+        return vec![splice];
+    }
+    // Longest common subsequence of lines, from the end.
+    let mut table = vec![vec![0u32; new.len() + 1]; old.len() + 1];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            table[i][j] = if old[i] == new[j] {
+                table[i + 1][j + 1] + 1
+            } else {
+                table[i + 1][j].max(table[i][j + 1])
+            };
+        }
+    }
+    let mut found = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    let mut offset = splice.range.start;
+    let mut pending: Option<(usize, usize, String)> = None;
+    let flush = |pending: &mut Option<(usize, usize, String)>, found: &mut Vec<Splice>| {
+        if let Some((start, end, text)) = pending.take() {
+            found.push(Splice {
+                range: start..end,
+                text,
+            });
+        }
+    };
+    while i < old.len() || j < new.len() {
+        if i < old.len() && j < new.len() && old[i] == new[j] {
+            flush(&mut pending, &mut found);
+            offset += old[i].len();
+            i += 1;
+            j += 1;
+        } else if j < new.len() && (i == old.len() || table[i][j + 1] >= table[i + 1][j]) {
+            pending
+                .get_or_insert((offset, offset, String::new()))
+                .2
+                .push_str(new[j]);
+            j += 1;
+        } else {
+            let entry = pending.get_or_insert((offset, offset, String::new()));
+            offset += old[i].len();
+            entry.1 = offset;
+            i += 1;
+        }
+    }
+    flush(&mut pending, &mut found);
+    found
+}
+
 /// A unified diff of line-aligned splices.
 pub(crate) fn unified_diff(name: &str, src: &str, splices: &[Splice]) -> String {
     const CONTEXT: usize = 3;
     let splices: Vec<Splice> = whole_line_splices(src, splices)
         .iter()
-        .filter_map(|splice| minimize(src, splice))
+        .flat_map(|splice| split_unchanged(src, splice))
         .collect();
     if splices.is_empty() {
         return String::new();

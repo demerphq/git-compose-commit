@@ -756,12 +756,12 @@ comes from the file extension: `.md` is markdown, `.pod` is POD, `.pm`, `.pl`
 and `.t` hold POD embedded in Perl, and `.txt`, or no extension at all as with
 `Changes` or `README`, is plain text. `--format markdown|pod|plain` overrides
 it. Other files need `--format` only for block selectors, composed content and
-rewrapping. Line edits with `--raw`, deletes, moves to a line, and `substitute`
-without `--reflow` work on any file. Plain text, such as a commit message or a
-Perl Changes file, is read line by line: a list marker counts at any indent,
-with its continuation lines under the item text, and rules, boxed banners,
-tables and drawings are left alone. New text in it is written in the composer's
-plain style.
+rewrapping, and source code rewraps its comments without it. Line edits with
+`--raw`, deletes, moves to a line, and `substitute` without `--reflow` work on
+any file. Plain text, such as a commit message or a Perl Changes file, is read
+line by line: a list marker counts at any indent, with its continuation lines
+under the item text, and rules, boxed banners, tables and drawings are left
+alone. New text in it is written in the composer's plain style.
 
 A selector names a block by a path of `KIND:TEXT` steps, each searched inside
 the block the previous step found. `KIND` is `heading`, `head1` to `head6`,
@@ -839,8 +839,8 @@ Given several files, or `--git`, `substitute` replaces every match in each, and
 paths given, or under the current directory; a file named outright is searched
 even when untracked. Binary files and files without a match are skipped, every
 file is searched before any is written, and each changed file is reported on
-standard error. `--reflow` rewraps only files whose format is known.
-`sub FIND WITH [PATH...]` is short for
+standard error. `--reflow` rewraps only files whose format is known and the
+comments of source code. `sub FIND WITH [PATH...]` is short for
 `substitute --find FIND --with WITH --git`, the equivalent of
 `git grep -l FIND | xargs perl -pi -e s/FIND/WITH/g`:
 
@@ -872,6 +872,15 @@ what a formatter makes of the file. For markdown it compares the rendered HTML
 before and after. For POD it reads the file as Pod::Simple does, so text after
 `=cut` and data in a `=begin` region that broken POD leaves open stay as they
 are.
+
+In source code, such as `.c`, `.h`, `.xs`, `.rs`, `.pl`, `.pm`, `.sh` and `.py`
+files, `reflow`, `edit --reflow`, `substitute --reflow` and `check` work on
+comments. Each run of `#` or `//` lines, and each `/* */` block, is read as
+plain text inside its prefixes, rewrapped to the margin less the prefix, and
+given its prefixes back; code is never touched. Comments holding POD, paragraphs
+of commented-out code, tagged lines such as `@param`, and text indented or
+aligned in columns are left as they are. Text that puts two spaces after its
+sentences keeps them, in prose and comments alike.
 
 The margin comes from `--wrap-width`, then the file's `.editorconfig`
 `max_line_length`, then `wrap_width` in `~/.compose-commit.toml` or 72, widened

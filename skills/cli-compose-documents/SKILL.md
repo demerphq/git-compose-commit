@@ -1,8 +1,8 @@
 ---
 name: cli-compose-documents
-description: Edit existing files from the command line instead of sed or perl -i - replace, insert, delete or move a block, line or line range; find and replace literally or by regex in one file or across git-tracked files; apply several edits atomically; check widths or rewrap prose in plain, markdown, POD or source files.
+description: Edit existing files from the command line instead of sed or perl -i - replace, insert, delete or move a block, line or line range; find and replace literally or by regex in one file or across git-tracked files; apply several edits atomically; check widths or rewrap prose in plain, markdown or POD files and comments in source code.
 metadata:
-  version: "5"
+  version: "6"
 ---
 
 # Edit existing files: prose, Changes, markdown, POD and source
@@ -70,10 +70,10 @@ and --diff go before the first step.
 ## Formats, margin, check and reflow
 
 The extension sets the format: .md for markdown, .pod for POD, .pm, .pl and .t
-for POD inside Perl, and .txt or none, as with Changes, for plain text, which
-is read line by line with list markers at any indent. --format markdown, pod
-or plain overrides it. Other files need --format only for block selectors,
-composed content and rewrapping.
+for POD inside Perl, and .txt or none, as with Changes, for plain text, which is
+read line by line with list markers at any indent. --format markdown, pod or
+plain overrides it. Other files need --format only for block selectors, composed
+content and rewrapping, and source code rewraps its comments without it.
 
 The margin is --wrap-width N, else .editorconfig max_line_length, else
 wrap_width from ~/.compose-commit.toml or 72, widened to the file's own margin
@@ -81,6 +81,18 @@ when its prose is wrapped wider. cli-compose-text check FILE reports prose
 lines past it, and for POD the verbatim lines podcheck rejects. Use reflow
 with --at or --lines after editing text by hand; keep reflow --all for files
 you own, since it rewraps every paragraph.
+
+## Comments in source code
+
+In source code, such as .c, .h, .xs, .rs, .pl, .pm, .sh or .py files, reflow,
+edit --reflow, substitute --reflow and check work on comments: each run of # or
+// lines, and each /* */ block, is rewrapped as plain text inside its prefixes,
+and code is never touched. To rewrap one comment after changing it, use
+cli-compose-text reflow FILE --lines N or --at 'line:TEXT' with a line inside
+it. Comments holding POD, paragraphs of commented-out code, tagged lines such as
+@param, and text indented or aligned in columns are left as they are, and text
+that puts two spaces after its sentences keeps them. Joining hand-broken lines
+is what rewrapping does, so keep reflow --all to files you own.
 
 ## Limits
 

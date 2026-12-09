@@ -790,9 +790,12 @@ fn format_is_needed_only_for_structure() {
     // Structure still needs a known format.
     let error = dir.fails(&["edit", "code.c", "--lines", "1", "--replace", "--text", "x"]);
     assert!(error.contains("cannot tell the format"), "{error}");
+    // Source code rewraps only its comments; another extension cannot
+    // rewrap at all.
+    dir.write("data.xyz", "int a;\n");
     let error = dir.fails(&[
         "substitute",
-        "code.c",
+        "data.xyz",
         "--find",
         "a",
         "--with",
@@ -1049,17 +1052,7 @@ fn line_selector_names_one_line() {
     let error = dir.fails(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert!(error.contains("'line:1.0' matches 3 lines"), "{error}");
     assert!(error.contains("line 4: 1.02"), "{error}");
-    // A line is not a block, so a line step must come last and cannot
-    // stand where a block is needed.
-    let error = dir.fails(&[
-        "reflow",
-        "Changes",
-        "--format",
-        "plain",
-        "--at",
-        "line:1.01",
-    ]);
-    assert!(error.contains("names a line"), "{error}");
+    // A line is not a block, so a line step must come last.
     let error = dir.fails(&[
         "edit",
         "Changes",
@@ -1185,4 +1178,142 @@ fn a_few_long_lines_do_not_set_the_margin() {
     let report = String::from_utf8(output.stdout).expect("UTF-8 report");
     assert!(report.contains("past the 72-column margin"), "{report}");
     assert_eq!(report.lines().count(), 2, "{report}");
+}
+
+const C_SOURCE: &str = "\
+#include <stdio.h>
+
+/* This comment was written by hand and runs well past the margin that the rest of the file keeps to.
+ * It goes on
+ * here.
+ *
+ * - a list item long enough that it has to wrap under its own marker text here
+ */
+static int f(void) {
+    // A line comment that also runs on and on past the margin of seventy-two columns.
+    return 1; /* trailing */
+}
+
+/*
+=for apidoc f
+A POD paragraph in a comment, which is not plain text and must not be rewrapped by this.
+=cut
+*/
+
+/* Old code:
+ *   if (x) { y = 1; }
+ */
+
+/*
+ * @param x the first one
+ * @param y the second one
+ */
+";
+
+const C_REWRAPPED: &str = "\
+#include <stdio.h>
+
+/* This comment was written by hand and runs well past the margin that
+ * the rest of the file keeps to. It goes on here.
+ *
+ * - a list item long enough that it has to wrap under its own marker
+ *   text here
+ */
+static int f(void) {
+    // A line comment that also runs on and on past the margin of
+    // seventy-two columns.
+    return 1; /* trailing */
+}
+";
+
+#[test]
+fn reflow_rewraps_comments_in_source_code() {
+    let dir = Scratch::new();
+    dir.write("a.c", C_SOURCE);
+    dir.ok(&["reflow", "a.c", "--all"]);
+    let text = dir.read("a.c");
+    assert!(text.starts_with(C_REWRAPPED), "{text}");
+    // POD, commented-out code and tagged lines are left alone.
+    assert!(text.ends_with(&C_SOURCE[C_SOURCE.find("\n/*\n=for").unwrap()..]));
+}
+
+#[test]
+fn comments_rewrap_by_line_and_after_substitute() {
+    let dir = Scratch::new();
+    dir.write("a.c", C_SOURCE);
+    // Only the comment holding line 10 changes.
+    dir.ok(&["edit", "a.c", "--lines", "10", "--reflow"]);
+    let text = dir.read("a.c");
+    assert!(text.contains("    // A line comment that also runs on and on past the margin of\n    // seventy-two columns.\n"));
+    assert!(text.contains("keeps to.\n * It goes on\n"));
+    dir.ok(&[
+        "substitute",
+        "a.c",
+        "--find",
+        "It goes on",
+        "--with",
+        "It goes",
+        "--reflow",
+    ]);
+    assert!(dir
+        .read("a.c")
+        .contains(" * the rest of the file keeps to. It goes here.\n"));
+    // Block selectors and composed content still need a prose format.
+    let error = dir.fails(&["edit", "a.c", "--at", "para:This", "--show"]);
+    assert!(error.contains("cannot tell the format"), "{error}");
+    // check reports comment lines past the margin.
+    dir.write("b.c", C_SOURCE);
+    let output = dir.run(&["check", "b.c"]);
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains("b.c:3: comment line is"), "{report}");
+    assert!(!report.contains("b.c:17:"), "{report}");
+}
+
+#[test]
+fn perl_and_rust_comments() {
+    let dir = Scratch::new();
+    let perl = "#!/usr/bin/perl -w\n\
+# A comment in Perl source that is long enough to need rewrapping at the margin.\n\
+#\n\
+# my $x = 1;\n\
+sub f { 1 }\n\
+\n\
+=head1 NAME\n\
+\n\
+M - a module\n\
+\n\
+=cut\n\
+\n\
+__END__\n\
+# after the end, long enough to be past the margin of seventy-two columns here\n";
+    dir.write("m.pm", perl);
+    dir.ok(&["reflow", "m.pm", "--all"]);
+    assert_eq!(
+        dir.read("m.pm"),
+        perl.replace(
+            "rewrapping at the margin.\n",
+            "rewrapping at the\n# margin.\n"
+        )
+    );
+    let rust = "/// Doc text that is long enough that it has to wrap at the margin of the file.\n//! inner\nfn main() {}\n";
+    dir.write("r.rs", rust);
+    dir.ok(&["reflow", "r.rs", "--all"]);
+    assert_eq!(
+        dir.read("r.rs"),
+        "/// Doc text that is long enough that it has to wrap at the margin of\n/// the file.\n//! inner\nfn main() {}\n"
+    );
+}
+
+#[test]
+fn rewrapping_keeps_two_spaces_after_sentences() {
+    let dir = Scratch::new();
+    dir.write(
+        "notes.md",
+        "One sentence here.  Another one follows it, and the paragraph runs on past the margin.\n\nA second paragraph that ends a sentence at a line end.\nThen it goes on, and on, until it too needs to be rewrapped to fit.\n",
+    );
+    dir.ok(&["reflow", "notes.md", "--all"]);
+    assert_eq!(
+        dir.read("notes.md"),
+        "One sentence here.  Another one follows it, and the paragraph runs on\npast the margin.\n\nA second paragraph that ends a sentence at a line end.  Then it goes on,\nand on, until it too needs to be rewrapped to fit.\n"
+    );
 }

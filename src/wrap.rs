@@ -36,17 +36,47 @@ fn display_width(text: &str) -> usize {
 }
 
 /// Wrap `text` at `width` columns, or join it into one line when `width` is
-/// `None`. Whitespace is normalized to single spaces.
-pub(crate) fn wrap(text: &str, width: Option<usize>, hazards: Hazards) -> String {
+/// `None`. Whitespace is normalized to single spaces, except that text
+/// which puts two spaces after its sentences keeps them, at the ends of
+/// sentences that move off a line end too.
+pub(crate) fn wrap(
+    text: &str,
+    width: Option<usize>,
+    hazards: Hazards,
+    double_space: bool,
+) -> String {
     let words = group_words(text, hazards);
+    let double = sentence_gaps(text).unwrap_or(double_space);
+    let gap = |words: &[String], i: usize| -> &'static str {
+        if double && ends_sentence(&words[i]) {
+            "  "
+        } else {
+            " "
+        }
+    };
+    let join = |line: &[String]| -> String {
+        let mut out = String::new();
+        for (i, word) in line.iter().enumerate() {
+            if i > 0 {
+                out.push_str(gap(line, i - 1));
+            }
+            out.push_str(word);
+        }
+        out
+    };
     let Some(width) = width else {
-        return words.join(" ");
+        return join(&words);
     };
     let mut lines: Vec<Vec<String>> = Vec::new();
     let mut current: Vec<String> = Vec::new();
     let mut current_width = 0;
     for word in words {
-        let extra = display_width(&word) + usize::from(!current.is_empty());
+        let separator = if current.is_empty() {
+            0
+        } else {
+            gap(&current, current.len() - 1).len()
+        };
+        let extra = display_width(&word) + separator;
         if current.is_empty() || current_width + extra <= width {
             current_width += extra;
             current.push(word);
@@ -61,25 +91,56 @@ pub(crate) fn wrap(text: &str, width: Option<usize>, hazards: Hazards) -> String
         }
         if is_hazard(&next[0], hazards) {
             current.append(&mut next);
-            current_width = line_width(&current);
+            current_width = display_width(&join(&current));
             continue;
         }
         lines.push(std::mem::take(&mut current));
         current = next;
-        current_width = line_width(&current);
+        current_width = display_width(&join(&current));
     }
     if !current.is_empty() {
         lines.push(current);
     }
     lines
         .iter()
-        .map(|line| line.join(" "))
+        .map(|line| join(line))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn line_width(words: &[String]) -> usize {
-    words.iter().map(|word| display_width(word)).sum::<usize>() + words.len().saturating_sub(1)
+/// Whether a word ends a sentence: it ends in a full stop, question or
+/// exclamation mark, perhaps inside closing quotes or brackets.
+fn ends_sentence(word: &str) -> bool {
+    word.trim_end_matches(['"', '\'', ')', ']'])
+        .ends_with(['.', '!', '?'])
+}
+
+/// Whether text puts two spaces after its sentences: inside its lines,
+/// sentence ends are followed by two spaces at least as often as by one.
+/// None when no sentence ends inside a line.
+pub(crate) fn sentence_gaps(text: &str) -> Option<bool> {
+    let (mut double, mut single) = (0, 0);
+    for line in text.lines() {
+        let words: Vec<&str> = line.split(' ').collect();
+        let mut i = 0;
+        while i + 1 < words.len() {
+            if words[i].is_empty() || !ends_sentence(words[i]) {
+                i += 1;
+                continue;
+            }
+            let blanks = words[i + 1..]
+                .iter()
+                .take_while(|word| word.is_empty())
+                .count();
+            match blanks {
+                0 => single += 1,
+                1 => double += 1,
+                _ => {}
+            }
+            i += 1 + blanks;
+        }
+    }
+    (double + single > 0).then_some(double >= single)
 }
 
 /// Does a line starting with `word` acquire a meaning the text did not have?
@@ -247,7 +308,7 @@ mod tests {
     #[test]
     fn keeps_markdown_code_spans_and_links_together() {
         let text = "see `foo bar baz` and [the long link text](http://x.example/a) now";
-        let wrapped = wrap(text, Some(12), Hazards::Markdown);
+        let wrapped = wrap(text, Some(12), Hazards::Markdown, false);
         assert!(wrapped.lines().any(|line| line == "`foo bar baz`"));
         assert!(wrapped
             .lines()
@@ -256,7 +317,10 @@ mod tests {
 
     #[test]
     fn unclosed_code_span_falls_back_to_words() {
-        assert_eq!(wrap("a `b c d", Some(3), Hazards::Markdown), "a\n`b\nc d");
+        assert_eq!(
+            wrap("a `b c d", Some(3), Hazards::Markdown, false),
+            "a\n`b\nc d"
+        );
     }
 
     #[test]
@@ -265,7 +329,7 @@ mod tests {
             "-", "+", "*", "#", "##", ">", "1.", "12)", "---", "|x", "[a]:",
         ] {
             let text = format!("aaaa bbbb {word} cccc");
-            let wrapped = wrap(&text, Some(10), Hazards::Markdown);
+            let wrapped = wrap(&text, Some(10), Hazards::Markdown, false);
             for line in wrapped.lines() {
                 assert!(
                     !is_hazard(line.split(' ').next().unwrap(), Hazards::Markdown),
@@ -278,18 +342,21 @@ mod tests {
     #[test]
     fn commit_rule_only_moves_hash_words() {
         assert_eq!(
-            wrap("fixes the bug #123", Some(13), Hazards::Commit),
+            wrap("fixes the bug #123", Some(13), Hazards::Commit, false),
             "fixes the\nbug #123"
         );
         assert_eq!(
-            wrap("one two - three", Some(9), Hazards::Commit),
+            wrap("one two - three", Some(9), Hazards::Commit, false),
             "one two -\nthree"
         );
     }
 
     #[test]
     fn single_unsafe_word_stays_past_the_margin() {
-        assert_eq!(wrap("aaaaaaaa #1", Some(8), Hazards::Commit), "aaaaaaaa #1");
+        assert_eq!(
+            wrap("aaaaaaaa #1", Some(8), Hazards::Commit, false),
+            "aaaaaaaa #1"
+        );
     }
 
     #[test]
@@ -298,6 +365,7 @@ mod tests {
             "use C<< $x->{a b} >> and B<bold text> here",
             Some(10),
             Hazards::Pod,
+            false,
         );
         assert!(
             wrapped.lines().any(|line| line == "C<< $x->{a b} >>"),
@@ -307,13 +375,13 @@ mod tests {
             wrapped.lines().any(|line| line == "B<bold text>"),
             "{wrapped:?}"
         );
-        assert!(!wrap("a b =head1 c", Some(4), Hazards::Pod)
+        assert!(!wrap("a b =head1 c", Some(4), Hazards::Pod, false)
             .lines()
             .any(|line| line.starts_with('=')));
     }
 
     #[test]
     fn no_width_joins_one_line() {
-        assert_eq!(wrap("a\n b   c", None, Hazards::Markdown), "a b c");
+        assert_eq!(wrap("a\n b   c", None, Hazards::Markdown, false), "a b c");
     }
 }
