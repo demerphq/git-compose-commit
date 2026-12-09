@@ -8,7 +8,7 @@
 //! tagged lines such as "@param" are left as they are.
 use std::ops::Range;
 
-use super::cli::reflow_candidates;
+use super::cli::{overlong, reflow_candidates};
 use super::{apply, plain, Doc, Kind, Splice};
 use crate::{display_width, Format, RenderCtx};
 
@@ -445,7 +445,8 @@ fn evenly_set(doc: &Doc, index: usize) -> bool {
 }
 
 /// Rewrap the comments in `src` whose lines touch `ranges` (1-based,
-/// inclusive), or every comment when `ranges` is None.
+/// inclusive). With `ranges` None, every comment paragraph with a line past
+/// the margin is rewrapped, and the rest keep their breaks.
 pub(crate) fn reflow(
     src: &str,
     style: Style,
@@ -470,7 +471,7 @@ pub(crate) fn reflow(
                 continue;
             }
         }
-        let Some(inner) = rewrap(&run, ctx, first) else {
+        let Some(inner) = rewrap(&run, ctx, first, ranges.is_none()) else {
             continue;
         };
         let text = run.rebuild(&inner);
@@ -486,7 +487,7 @@ pub(crate) fn reflow(
 
 /// The rewrapped text of a comment, or None when nothing changes or the
 /// rewrap would change what its text means.
-fn rewrap(run: &Run, ctx: &RenderCtx, first_line: usize) -> Option<String> {
+fn rewrap(run: &Run, ctx: &RenderCtx, first_line: usize, only_long: bool) -> Option<String> {
     let width = ctx.width.saturating_sub(run.prefix_width()).max(20);
     let inner_ctx = RenderCtx {
         width,
@@ -494,7 +495,10 @@ fn rewrap(run: &Run, ctx: &RenderCtx, first_line: usize) -> Option<String> {
         ..*ctx
     };
     let doc = Doc::parse_plain(run.inner.clone());
-    let targets = prose_targets(&doc);
+    let mut targets = prose_targets(&doc);
+    if only_long && !ctx.nowrap {
+        targets.retain(|&index| overlong(&doc.src[doc.blocks[index].own.clone()], width));
+    }
     let splices = reflow_candidates(&doc, &targets, &inner_ctx);
     if splices.is_empty() {
         return None;

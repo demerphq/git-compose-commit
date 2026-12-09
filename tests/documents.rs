@@ -377,8 +377,19 @@ fn reflow_by_lines_touches_only_those_paragraphs() {
     dir.write("doc.md", "one two\nthree\n\nfour five\nsix\n");
     dir.ok(&["reflow", "doc.md", "--lines", "4-4"]);
     assert_eq!(dir.read("doc.md"), "one two\nthree\n\nfour five six\n");
-    let error = dir.fails(&["reflow", "doc.md"]);
-    assert!(error.contains("exactly one of"), "{error}");
+    // A bare FILE, like --all, rewraps only paragraphs with a line past
+    // the margin, so the short lines of the first stay as they are.
+    dir.write(
+        "doc.md",
+        &format!("one two\nthree\n\n{}\n", "word ".repeat(20)),
+    );
+    dir.ok(&["reflow", "doc.md"]);
+    assert!(dir
+        .read("doc.md")
+        .starts_with("one two\nthree\n\nword word"));
+    assert!(dir.read("doc.md").lines().all(|line| line.len() <= 72));
+    let error = dir.fails(&["reflow", "doc.md", "--all", "--lines", "1"]);
+    assert!(error.contains("takes one of"), "{error}");
 }
 
 const POD: &str = "\
@@ -498,7 +509,7 @@ fn plain_text_files_use_plain_output() {
     assert_eq!(dir.read("notes.txt"), "Notes\n\n* one\n* two\n* three\n");
     dir.write("MESSAGE", "Subject\n\nshort\nlines\n");
     assert_eq!(
-        dir.ok(&["reflow", "MESSAGE", "--format", "plain", "--all", "--stdout"]),
+        dir.ok(&["reflow", "MESSAGE", "--format", "plain", "--lines", "3", "--stdout"]),
         "Subject\n\nshort lines\n"
     );
 }
@@ -1112,7 +1123,11 @@ fn the_margin_widens_to_the_files_own() {
     // A file wrapped a little short of 72 is not rewrapped narrower.
     dir.write("short.md", &para.repeat(3));
     dir.ok(&["reflow", "short.md", "--all", "--wrap-width", "60"]);
+    // --all leaves it alone, since nothing is past the margin; a refill
+    // by lines takes it out to 72.
     dir.ok(&["reflow", "short.md", "--all"]);
+    assert!(widest("short.md") <= 60);
+    dir.ok(&["reflow", "short.md", "--lines", "1-$"]);
     assert!(widest("short.md") > 60);
     assert!(widest("short.md") <= 72);
 }
@@ -1311,9 +1326,37 @@ fn rewrapping_keeps_two_spaces_after_sentences() {
         "notes.md",
         "One sentence here.  Another one follows it, and the paragraph runs on past the margin.\n\nA second paragraph that ends a sentence at a line end.\nThen it goes on, and on, until it too needs to be rewrapped to fit.\n",
     );
-    dir.ok(&["reflow", "notes.md", "--all"]);
+    dir.ok(&["reflow", "notes.md", "--lines", "1-$"]);
     assert_eq!(
         dir.read("notes.md"),
         "One sentence here.  Another one follows it, and the paragraph runs on\npast the margin.\n\nA second paragraph that ends a sentence at a line end.  Then it goes on,\nand on, until it too needs to be rewrapped to fit.\n"
+    );
+}
+
+#[test]
+fn reflowing_a_whole_file_keeps_comments_that_fit() {
+    let dir = Scratch::new();
+    let source = "/* Short lines, broken by hand,\n * which already fit the margin.\n */\nint x;\n";
+    let path = dir.write("a.c", source);
+    dir.ok(&["reflow", "a.c"]);
+    assert_eq!(dir.read("a.c"), source);
+    // An explicit target refills even a comment that fits.
+    dir.ok(&["reflow", "a.c", "--lines", "1"]);
+    assert_eq!(
+        dir.read("a.c"),
+        "/* Short lines, broken by hand, which already fit the margin.\n */\nint x;\n"
+    );
+    // A diff of an absolute path names it as git would.
+    dir.write("b.c", "// one two\n// three\n");
+    let diff = dir.ok(&[
+        "reflow",
+        path.with_file_name("b.c").to_str().unwrap(),
+        "--lines",
+        "1",
+        "--diff",
+    ]);
+    assert!(
+        diff.starts_with("--- a/") && !diff.starts_with("--- a//"),
+        "{diff}"
     );
 }

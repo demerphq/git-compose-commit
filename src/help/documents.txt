@@ -7,7 +7,7 @@ Usage: cli-compose-text edit FILE (--at SELECTOR | --lines A-B) ACTION
        cli-compose-text sub FIND WITH [PATH...] [OPTIONS]
        cli-compose-text batch FILE [OPTIONS] STEP [--then STEP]...
        cli-compose-text check [OPTIONS] FILE...
-       cli-compose-text reflow FILE (--all | --lines A-B | --at SELECTOR)
+       cli-compose-text reflow FILE [--all | --lines A-B | --at SELECTOR]
                                [OPTIONS]
 
 These commands change only the lines they are asked to change; every other
@@ -172,10 +172,12 @@ REFLOW
   Rewrap paragraphs and list items, leaving code, verbatim text, tables,
   headings and paragraphs with hard line breaks alone.
 
-  --all           Rewrap every paragraph in the file
-  --lines A-B     Rewrap paragraphs touching these lines; ranges as for
+  --all           Rewrap the paragraphs with a line past the margin, leaving
+                  the rest as they are; the default
+  --lines A-B     Refill paragraphs touching these lines; ranges as for
                   edit, such as 10-20,40-$
-  --at SELECTOR   Rewrap the prose inside one block
+  --at SELECTOR   Refill the prose inside one block, or the paragraph or
+                  comment holding a line: selector's line
 
   A change that would alter what a formatter makes of the file is left out
   and reported: for markdown, the rendered HTML; for POD, the paragraphs as

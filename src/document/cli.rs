@@ -1016,8 +1016,10 @@ fn prose_touching(doc: &Doc, ranges: &[(usize, usize)]) -> Vec<usize> {
 }
 
 /// Rewrap the prose and the comments on the given lines (1-based and
-/// inclusive), or everywhere when `ranges` is None. `doc` is the file or
-/// an edited copy of it.
+/// inclusive). With `ranges` None, as for reflow --all, only paragraphs
+/// with a line past the margin are rewrapped, so that a file wrapped by
+/// hand keeps the breaks it has wherever they already fit. `doc` is the
+/// file or an edited copy of it.
 fn rewrap_lines(
     loaded: &Loaded,
     doc: &Doc,
@@ -1029,7 +1031,13 @@ fn rewrap_lines(
     } else {
         let targets = match ranges {
             Some(ranges) => prose_touching(doc, ranges),
-            None => doc.prose_blocks(),
+            None => doc
+                .prose_blocks()
+                .into_iter()
+                .filter(|&index| {
+                    ctx.nowrap || overlong(&doc.src[doc.blocks[index].own.clone()], ctx.width)
+                })
+                .collect(),
         };
         reflow_splices(doc, &targets, ctx)?
     };
@@ -1038,6 +1046,13 @@ fn rewrap_lines(
     }
     splices.sort_by_key(|splice| splice.range.start);
     Ok(splices)
+}
+
+/// Whether text has a line past `width` that rewrapping could shorten: one
+/// of more than a single word.
+pub(super) fn overlong(text: &str, width: usize) -> bool {
+    text.lines()
+        .any(|line| display_width(line.trim_end()) > width && line.split_whitespace().count() > 1)
 }
 
 /// Render settings for content written into `doc`.
@@ -1719,8 +1734,9 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     }
     let file = file.ok_or("reflow requires a FILE")?;
     let chosen = usize::from(all) + usize::from(selector.is_some()) + usize::from(lines.is_some());
-    if chosen != 1 {
-        return Err("reflow requires exactly one of --all, --lines A-B or --at SELECTOR".into());
+    // A bare FILE means --all, which only touches lines past the margin.
+    if chosen > 1 {
+        return Err("reflow takes one of --all, --lines A-B or --at SELECTOR".into());
     }
     let loaded = Loaded::read(&file, common.format, true)?;
     let doc = loaded.doc();

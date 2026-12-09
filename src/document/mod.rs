@@ -735,7 +735,9 @@ pub(crate) fn unified_diff(name: &str, src: &str, splices: &[Splice]) -> String 
         })
         .collect();
     edits.sort_by_key(|edit| edit.0);
-    let mut output = format!("--- a/{name}\n+++ b/{name}\n");
+    // An absolute path gives "a/home/...", as git writes it, not "a//home".
+    let shown = name.trim_start_matches('/');
+    let mut output = format!("--- a/{shown}\n+++ b/{shown}\n");
     let mut i = 0;
     let mut shift: isize = 0;
     while i < edits.len() {
