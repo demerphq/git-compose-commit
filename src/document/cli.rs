@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use super::{
-    apply, comments, editorconfig, markdown, names_a_line_only, unified_diff, whole_lines, Doc,
-    DocFormat, Kind, Marker, Selected, Splice,
+    apply, comments, editorconfig, labels, markdown, names_a_line_only, unified_diff, whole_lines,
+    Doc, DocFormat, Kind, Marker, Selected, Splice,
 };
 use crate::Charset;
 use crate::{
@@ -452,6 +452,8 @@ struct EditStep {
     subtree: bool,
     compose_args: Vec<OsString>,
     takes_content: bool,
+    /// Renumber the lists the edit touched.
+    renumber: bool,
 }
 
 impl EditStep {
@@ -504,6 +506,7 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
     let mut destination = None;
     let mut action = None;
     let mut subtree = false;
+    let mut renumber = false;
     let mut compose_args = Vec::new();
     let mut iter = args.iter();
     while let Some(raw) = iter.next() {
@@ -558,7 +561,9 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
             });
             continue;
         }
-        if arg == "--subtree" {
+        if arg == "--renumber" {
+            renumber = true;
+        } else if arg == "--subtree" {
             subtree = true;
         } else if arg == "--at" {
             let value = iter.next().ok_or("--at requires a selector")?;
@@ -660,10 +665,36 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
         subtree,
         compose_args,
         takes_content,
+        renumber,
     })
 }
 
 fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome, String> {
+    let renumber = step.renumber;
+    match run_edit_step(step, common, loaded)? {
+        Outcome::Splices(splices) if renumber => {
+            if loaded.format == DocFormat::Pod || loaded.code {
+                return Err("--renumber works on markdown and plain text lists".into());
+            }
+            Ok(Outcome::Splices(follow_up(
+                loaded,
+                splices,
+                |edited, touched| {
+                    // A deleted item leaves no line of its own: take in the
+                    // lines on either side of each change.
+                    let around: Vec<(usize, usize)> = touched
+                        .iter()
+                        .map(|&(a, b)| (a.saturating_sub(1).max(1), b + 1))
+                        .collect();
+                    Ok(renumber_splices(edited, &lists_touching(edited, &around)))
+                },
+            )?))
+        }
+        outcome => Ok(outcome),
+    }
+}
+
+fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome, String> {
     let EditStep {
         selector,
         lines,
@@ -1166,7 +1197,7 @@ fn item_entries(
             ListKind::Check(done) => ListKind::Check(done),
             _ if checkbox.is_some() => ListKind::Check(false),
             _ => match marker {
-                Marker::Number(..) => ListKind::Numbered,
+                Marker::Number(..) | Marker::Label => ListKind::Numbered,
                 _ => ListKind::Bullets,
             },
         };
@@ -1213,6 +1244,7 @@ fn sibling_items(
                         Marker::Number(_, delimiter) => Some(delimiter),
                         _ => None,
                     },
+                    label: item_label(doc, like).map(|(style, _)| style),
                 };
                 format_list_at(group, ctx, &layout)
             }
@@ -1274,8 +1306,35 @@ fn continuation_indent(doc: &Doc, item: usize) -> usize {
 fn item_number(doc: &Doc, index: usize) -> usize {
     match doc.blocks[index].item.as_ref().map(|info| info.marker) {
         Some(Marker::Number(number, _)) => number,
+        Some(Marker::Label) => item_label(doc, index).map_or(1, |(_, number)| number),
         _ => 1,
     }
+}
+
+/// The marker text of an item, such as "3." or "(iv)".
+fn marker_text(doc: &Doc, index: usize) -> &str {
+    let info = doc.blocks[index].item.as_ref().expect("an item");
+    doc.src[info.marker_offset..info.text_offset].trim_end()
+}
+
+/// A plain-text label item's style and position in its list. Whether "i"
+/// is a letter or a numeral depends on the list's other labels.
+fn item_label(doc: &Doc, index: usize) -> Option<(labels::LabelStyle, usize)> {
+    let info = doc.blocks[index].item.as_ref()?;
+    if info.marker != Marker::Label {
+        return None;
+    }
+    let siblings: Vec<&str> = parent_of(doc, index)
+        .map(|list| {
+            doc.blocks[list]
+                .children
+                .iter()
+                .filter(|&&child| doc.blocks[child].kind == Kind::Item)
+                .map(|&child| marker_text(doc, child))
+                .collect()
+        })
+        .unwrap_or_default();
+    labels::LabelStyle::parse(marker_text(doc, index), labels::roman_list(&siblings))
 }
 
 /// The list holding `item`, found by searching the block tree.
@@ -1745,13 +1804,16 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     let mut selector = None;
     let mut lines: Option<String> = None;
     let mut all = false;
+    let mut renumber = false;
     let mut iter = args.iter();
     while let Some(raw) = iter.next() {
         let arg = text(raw, "argument")?;
         if common.take(&arg, &mut iter, true)? {
             continue;
         }
-        if arg == "--all" {
+        if arg == "--renumber" {
+            renumber = true;
+        } else if arg == "--all" {
             all = true;
         } else if arg == "--at" || arg.starts_with("--at=") {
             selector = Some(match arg.strip_prefix("--at=") {
@@ -1779,13 +1841,13 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     let doc = loaded.doc();
     let width = resolve_width(common.width, &loaded)?;
     let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
+    let mut block = None;
     let spans = match (&selector, &lines) {
         (Some(selector), _) => match doc.resolve_target(selector)? {
             Selected::Block(index) => {
                 loaded.require_structure()?;
-                let splices = reflow_splices(&doc, &doc.prose_within(index), &ctx)?;
-                common.finish(&loaded, &splices)?;
-                return Ok(ExitCode::SUCCESS);
+                block = Some(index);
+                None
             }
             Selected::Line(line) => Some(vec![line]),
         },
@@ -1798,7 +1860,30 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
             .map(|span| (doc.line_of(span.start), doc.line_of(span.end - 1)))
             .collect()
     });
-    let splices = rewrap_lines(&loaded, &doc, ranges.as_deref(), &ctx)?;
+    let rewrap = |doc: &Doc| match block {
+        Some(index) => reflow_splices(doc, &doc.prose_within(index), &ctx),
+        None => rewrap_lines(&loaded, doc, ranges.as_deref(), &ctx),
+    };
+    let splices = if renumber {
+        if doc.format == DocFormat::Pod || loaded.code {
+            return Err("--renumber works on markdown and plain text lists".into());
+        }
+        let lists = match (block, &ranges) {
+            (Some(index), _) => lists_within(&doc, index),
+            (None, Some(ranges)) => lists_touching(&doc, ranges),
+            (None, None) => doc
+                .all_blocks()
+                .into_iter()
+                .filter(|&index| doc.blocks[index].kind == Kind::List)
+                .collect(),
+        };
+        let numbers = renumber_splices(&doc, &lists);
+        let renumbered = loaded.parse(apply(&doc.src, &numbers));
+        let rewraps = rewrap(&renumbered)?;
+        after_renumbering(&doc, &renumbered, rewraps, numbers)
+    } else {
+        rewrap(&doc)?
+    };
     common.finish(&loaded, &splices)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -2402,8 +2487,21 @@ fn find_matches(
 /// to a splice of the original, standing in for the replacements inside it.
 fn rewrap_replaced(
     loaded: &Loaded,
-    mut splices: Vec<Splice>,
+    splices: Vec<Splice>,
     ctx: &RenderCtx,
+) -> Result<Vec<Splice>, String> {
+    follow_up(loaded, splices, |edited, touched| {
+        rewrap_lines(loaded, edited, Some(touched), ctx)
+    })
+}
+
+/// Make `splices`, then the changes `more` finds in the edited text on
+/// the lines they touched (1-based, inclusive), as one set of changes to
+/// the original.
+fn follow_up(
+    loaded: &Loaded,
+    mut splices: Vec<Splice>,
+    more: impl Fn(&Doc, &[(usize, usize)]) -> Result<Vec<Splice>, String>,
 ) -> Result<Vec<Splice>, String> {
     splices.sort_by_key(|splice| splice.range.start);
     let edited = loaded.parse(apply(&loaded.src, &splices));
@@ -2425,7 +2523,7 @@ fn rewrap_replaced(
             )
         })
         .collect();
-    let rewrapped = rewrap_lines(loaded, &edited, Some(&touched), ctx)?;
+    let rewrapped = more(&edited, &touched)?;
     // Map an edited offset outside every replacement back to the original.
     let original = |offset: usize| -> Option<usize> {
         let mut delta: isize = 0;
@@ -2492,6 +2590,190 @@ fn rewrap_replaced(
     }
     result.sort_by_key(|splice| splice.range.start);
     Ok(result)
+}
+
+/// The lists with an item on the given lines (1-based, inclusive).
+fn lists_touching(doc: &Doc, ranges: &[(usize, usize)]) -> Vec<usize> {
+    doc.all_blocks()
+        .into_iter()
+        .filter(|&index| {
+            let block = &doc.blocks[index];
+            block.kind == Kind::List
+                && block.children.iter().any(|&item| {
+                    let own = &doc.blocks[item].own;
+                    let first = doc.line_of(own.start);
+                    let last = doc.line_of(own.end.saturating_sub(1).max(own.start));
+                    ranges.iter().any(|&(a, b)| first <= b && last >= a)
+                })
+        })
+        .collect()
+}
+
+/// The lists inside a block, or the list an item belongs to.
+fn lists_within(doc: &Doc, index: usize) -> Vec<usize> {
+    if doc.blocks[index].kind == Kind::Item {
+        return parent_of(doc, index).into_iter().collect();
+    }
+    let mut found = Vec::new();
+    let mut stack = vec![index];
+    while let Some(block) = stack.pop() {
+        if doc.blocks[block].kind == Kind::List {
+            found.push(block);
+        }
+        stack.extend(doc.blocks[block].children.iter().copied());
+    }
+    found
+}
+
+/// Number the items of each ordered list in turn from its first item's
+/// number, or label for "a)" and "(iv)" lists. When a marker grows or
+/// shrinks, as "9." to "10." does, the spaces after it make up the
+/// difference if they can; otherwise the item's other lines move with its
+/// text, nested lists included.
+fn renumber_splices(doc: &Doc, lists: &[usize]) -> Vec<Splice> {
+    let mut splices = Vec::new();
+    // Column shifts, by the offset of the line they apply to.
+    let mut shifts: std::collections::BTreeMap<usize, isize> = Default::default();
+    for &list in lists {
+        let items: Vec<usize> = doc.blocks[list]
+            .children
+            .iter()
+            .copied()
+            .filter(|&child| doc.blocks[child].kind == Kind::Item)
+            .collect();
+        let Some(&first) = items.first() else {
+            continue;
+        };
+        let label = item_label(doc, first);
+        let (start, delimiter) = match doc.blocks[first].item.as_ref().map(|info| info.marker) {
+            Some(Marker::Number(number, delimiter)) => (number, delimiter),
+            Some(Marker::Label) if label.is_some() => (label.map_or(1, |(_, n)| n), '.'),
+            _ => continue,
+        };
+        for (position, &item) in items.iter().enumerate() {
+            let info = doc.blocks[item].item.as_ref().expect("an item");
+            let current = marker_text(doc, item);
+            let wanted = match label {
+                Some((style, _)) => match style.render(start + position) {
+                    Some(text) => text,
+                    None => break,
+                },
+                None => format!("{}{delimiter}", start + position),
+            };
+            if wanted == current {
+                continue;
+            }
+            let spaces = info.text_offset - info.marker_offset - current.len();
+            let grow = wanted.len() as isize - current.len() as isize;
+            let (spaces, shift) = if grow > 0 && spaces as isize > grow {
+                (spaces - grow as usize, 0)
+            } else {
+                (spaces, grow)
+            };
+            splices.push(Splice {
+                range: info.marker_offset..info.text_offset,
+                text: format!("{wanted}{}", " ".repeat(spaces)),
+            });
+            if shift == 0 {
+                continue;
+            }
+            let line_start = doc.src[..info.marker_offset]
+                .rfind('\n')
+                .map_or(0, |i| i + 1);
+            let column = display_width(&doc.src[line_start..info.text_offset]);
+            let indent_of = |offset: usize| {
+                let line = &doc.src[offset..];
+                display_width(&line[..line.len() - line.trim_start_matches([' ', '\t']).len()])
+            };
+            // The item's own wrapped lines under its text, and each block
+            // nested under its text, move as a whole; a block nested left
+            // of the text stays where it is.
+            let mut moved: Vec<Range<usize>> = Vec::new();
+            let own = doc.blocks[item].own.clone();
+            if let Some(next) = doc.src[own.clone()].find('\n') {
+                moved.push(own.start + next + 1..own.end);
+            }
+            for &child in &doc.blocks[item].children {
+                let range = doc.blocks[child].range.clone();
+                let start = doc.src[..range.start].rfind('\n').map_or(0, |i| i + 1);
+                if indent_of(start) >= column {
+                    moved.push(start..range.end);
+                }
+            }
+            for range in moved {
+                let mut offset = range.start;
+                while offset < range.end {
+                    let end = doc.src[offset..]
+                        .find('\n')
+                        .map_or(doc.src.len(), |i| offset + i + 1);
+                    if !doc.src[offset..end].trim().is_empty() {
+                        *shifts.entry(offset).or_default() += shift;
+                    }
+                    offset = end;
+                }
+            }
+        }
+    }
+    for (offset, shift) in shifts {
+        let line = &doc.src[offset..];
+        let lead = line.len() - line.trim_start_matches([' ', '\t']).len();
+        let width = display_width(&line[..lead]) as isize + shift;
+        splices.push(Splice {
+            range: offset..offset + lead,
+            text: " ".repeat(width.max(0) as usize),
+        });
+    }
+    splices.sort_by_key(|splice| splice.range.start);
+    splices
+}
+
+/// Rewrap with `splices` made first: the rewraps, found in the renumbered
+/// text, are mapped back line for line, since renumbering moves no line.
+fn after_renumbering(
+    doc: &Doc,
+    renumbered: &Doc,
+    rewraps: Vec<Splice>,
+    mut splices: Vec<Splice>,
+) -> Vec<Splice> {
+    let starts = |src: &str| -> Vec<usize> {
+        std::iter::once(0)
+            .chain(src.match_indices('\n').map(|(i, _)| i + 1))
+            .collect()
+    };
+    let old = starts(&doc.src);
+    let new = starts(&renumbered.src);
+    let mut mapped = Vec::new();
+    for splice in rewraps {
+        let first = renumbered.line_of(splice.range.start) - 1;
+        let last =
+            renumbered.line_of(splice.range.end.saturating_sub(1).max(splice.range.start)) - 1;
+        let line_end = |starts: &[usize], src: &str, line: usize| {
+            starts.get(line + 1).copied().unwrap_or(src.len())
+        };
+        let text = format!(
+            "{}{}{}",
+            &renumbered.src[new[first]..splice.range.start],
+            splice.text,
+            &renumbered.src[splice.range.end..line_end(&new, &renumbered.src, last)]
+        );
+        mapped.push((
+            first,
+            last,
+            Splice {
+                range: old[first]..line_end(&old, &doc.src, last),
+                text,
+            },
+        ));
+    }
+    splices.retain(|splice| {
+        let line = doc.line_of(splice.range.start) - 1;
+        !mapped
+            .iter()
+            .any(|&(first, last, _)| first <= line && line <= last)
+    });
+    splices.extend(mapped.into_iter().map(|(_, _, splice)| splice));
+    splices.sort_by_key(|splice| splice.range.start);
+    splices
 }
 
 enum Step {

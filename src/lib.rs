@@ -3515,6 +3515,8 @@ pub(crate) struct ListLayout {
     pub(crate) bullet: Option<char>,
     pub(crate) start: Option<usize>,
     pub(crate) delimiter: Option<char>,
+    /// Plain-text labels such as "a)" or "(iv)" in place of numbers.
+    pub(crate) label: Option<document::labels::LabelStyle>,
 }
 
 fn default_bullet(ctx: &RenderCtx) -> char {
@@ -3563,8 +3565,17 @@ fn format_list_at(items: &[ListEntry], ctx: &RenderCtx, layout: &ListLayout) -> 
                     counters[item.depth] = layout.start.unwrap_or(1) - 1;
                 }
                 counters[item.depth] += 1;
-                let delimiter = if top { layout.delimiter } else { None }.unwrap_or('.');
-                (format!("{}{delimiter} ", counters[item.depth]), "")
+                let label = layout
+                    .label
+                    .filter(|_| top)
+                    .and_then(|style| style.render(counters[item.depth]));
+                match label {
+                    Some(label) => (format!("{label} "), ""),
+                    None => {
+                        let delimiter = if top { layout.delimiter } else { None }.unwrap_or('.');
+                        (format!("{}{delimiter} ", counters[item.depth]), "")
+                    }
+                }
             }
             ListKind::Bullets => (format!("{bullet} "), ""),
             ListKind::Check(done) => {

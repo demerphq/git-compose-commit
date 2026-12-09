@@ -2,7 +2,7 @@
 name: cli-compose-documents
 description: Edit existing files from the command line instead of sed or perl -i - replace, insert, delete or move a block, line or line range; find and replace literally or by regex in one file or across git-tracked files; apply several edits atomically; check widths or rewrap prose in plain, markdown or POD files and comments in source code.
 metadata:
-  version: "8"
+  version: "9"
 ---
 
 # Edit existing files: prose, Changes, markdown, POD and source
@@ -35,9 +35,11 @@ Run cli-compose-text edit FILE TARGET ACTION [CONTENT]. Actions are --show,
 selector. There is no default action.
 
 Composed content, such as --text, --list-item or --checklist-item, takes the
-list marker and indent of its place and is wrapped to the margin. For code, or
-anything to be written exactly, give --raw TEXT once per line, or --raw-file
-PATH, with - for stdin; both work with --at and --lines.
+list marker and indent of its place, continuing a sequence such as b) to c), and
+is wrapped to the margin. Add --renumber to an edit that inserts or deletes
+items to number the rest of the list in turn. For code, or anything to be
+written exactly, give --raw TEXT once per line, or --raw-file PATH, with - for
+stdin; both work with --at and --lines.
 
 ## Find and replace
 
@@ -85,7 +87,9 @@ when its prose is wrapped wider. cli-compose-text check FILE reports prose,
 comment and quoted lines past it, and for POD the verbatim lines podcheck
 rejects. Use reflow with --at or --lines to refill text after editing it by
 hand. reflow FILE, or --all, rewraps only paragraphs with a line past the margin
-and leaves the rest alone.
+and leaves the rest alone. reflow --renumber also numbers ordered lists in turn
+from each list's first item, 1, 2, 3 or a), b), c), in the whole file or the
+lists --lines or --at pick.
 
 ## Comments in source code
 
@@ -102,7 +106,6 @@ fixes comments with a line past the margin.
 
 ## Limits
 
-Moves keep their indent. An item added beside one marked a) or (iv) takes a
-bullet, not the next letter. Nothing understands code structure, so select a
+Moves keep their indent. Nothing understands code structure, so select a
 function body or a braced block by --lines or with --find on its exact text. Run
 cli-compose-text --help=documents for the full reference.

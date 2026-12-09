@@ -1429,3 +1429,103 @@ fn plain_text_tabs_reach_column_eight_and_code_stays() {
         "\t- a tab before the marker counts to column eight, so\n          this line is too long.\n\t- one still has to:\n\t    $dbh->do(\"set names utf8\"); $dbh->do(\"set character set utf8 please\");\n"
     );
 }
+
+#[test]
+fn new_items_continue_a_label_sequence() {
+    let dir = Scratch::new();
+    dir.write(
+        "notes.txt",
+        "Plan:\n\n  a) first thing\n  b) second thing\n\nSteps:\n\n(i) one\n(ii) two\n",
+    );
+    dir.ok(&[
+        "edit",
+        "notes.txt",
+        "--at",
+        "item:second",
+        "--after",
+        "--list-item",
+        "third thing",
+    ]);
+    dir.ok(&[
+        "edit",
+        "notes.txt",
+        "--at",
+        "item:two",
+        "--after",
+        "--list-item",
+        "three",
+    ]);
+    assert_eq!(
+        dir.read("notes.txt"),
+        "Plan:\n\n  a) first thing\n  b) second thing\n  c) third thing\n\nSteps:\n\n(i) one\n(ii) two\n(iii) three\n"
+    );
+}
+
+#[test]
+fn renumber_numbers_lists_in_turn() {
+    let dir = Scratch::new();
+    // A marker that grows moves the item's wrapped and nested lines.
+    dir.write(
+        "list.md",
+        "1. a\n1. b\n1. c\n1. d\n1. e\n1. f\n1. g\n1. h\n1. i\n1. j wraps\n   onto here\n   - child\n1.  k with two spaces\n    under\n",
+    );
+    dir.ok(&["reflow", "list.md", "--renumber"]);
+    assert_eq!(
+        dir.read("list.md"),
+        "1. a\n2. b\n3. c\n4. d\n5. e\n6. f\n7. g\n8. h\n9. i\n10. j wraps\n    onto here\n    - child\n11. k with two spaces\n    under\n"
+    );
+    // Renumbering goes with the rewrap, and --lines picks the lists.
+    dir.write(
+        "Changes",
+        "List:\n\n1. one\n3. a long item that runs on and on well past the margin of sixty columns so it wraps\n4. four\n\nOther:\n\n7. seven\n9. nine\n",
+    );
+    dir.ok(&["reflow", "Changes", "--renumber", "--lines", "9-10"]);
+    assert!(dir.read("Changes").ends_with("7. seven\n8. nine\n"));
+    assert!(dir.read("Changes").contains("3. a long"));
+    dir.ok(&["reflow", "Changes", "--renumber", "--wrap-width", "60"]);
+    assert_eq!(
+        dir.read("Changes"),
+        "List:\n\n1. one\n2. a long item that runs on and on well past the margin of\n   sixty columns so it wraps\n3. four\n\nOther:\n\n7. seven\n8. nine\n"
+    );
+}
+
+#[test]
+fn edit_renumber_closes_up_the_list() {
+    let dir = Scratch::new();
+    dir.write(
+        "steps.txt",
+        "Steps:\n\n  a) first\n  b) second\n  c) third\n",
+    );
+    dir.ok(&[
+        "edit",
+        "steps.txt",
+        "--at",
+        "item:first",
+        "--after",
+        "--list-item",
+        "inserted",
+        "--renumber",
+    ]);
+    assert_eq!(
+        dir.read("steps.txt"),
+        "Steps:\n\n  a) first\n  b) inserted\n  c) second\n  d) third\n"
+    );
+    dir.ok(&[
+        "edit",
+        "steps.txt",
+        "--at",
+        "item:inserted",
+        "--delete",
+        "--renumber",
+    ]);
+    assert_eq!(
+        dir.read("steps.txt"),
+        "Steps:\n\n  a) first\n  b) second\n  c) third\n"
+    );
+    dir.write("steps.pod", "=over\n\n=item 1.\n\nOne.\n\n=back\n");
+    let refused = dir.run(&["reflow", "steps.pod", "--renumber"]);
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("--renumber works on markdown"),
+        "{refused:?}"
+    );
+}

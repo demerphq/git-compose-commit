@@ -66,6 +66,8 @@ EDIT
               next to WHERE: a line number, $ for the last line, or a
               selector. A block placed beside a block is spaced like its
               neighbours; lines move exactly as they are.
+  --renumber  Then number the items of the lists the edit touched in turn,
+              as reflow --renumber does
 
   --lines A-B picks whole lines instead of a block: 7, 10-20, 30-$ where $ is
   the last line, or a list such as 1-3,9, as it does in every command. One
@@ -182,6 +184,10 @@ REFLOW
                   edit, such as 10-20,40-$
   --at SELECTOR   Refill the prose inside one block, or the paragraph or
                   comment holding a line: selector's line
+  --renumber      Also number each ordered list's items in turn from its
+                  first, such as 1, 2, 3 or a), b), c), moving lines under
+                  a marker that grows or shrinks; with --lines or --at, only
+                  the lists there
 
   A change that would alter what a formatter makes of the file is left out
   and reported: for markdown, the rendered HTML; for POD, the paragraphs as

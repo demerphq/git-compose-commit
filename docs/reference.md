@@ -795,11 +795,13 @@ markdown item's checkbox without retyping its text:
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done
 ```
 
- `--subtree` makes `--replace` replace an
-item's nested items, or a heading's whole section. New items take the marker,
-numbering and indent of the list they join. `--diff` prints a unified diff and
-`--stdout` prints the changed file; otherwise the file is replaced in place,
-keeping its permissions, line endings and final newline.
+ `--subtree` makes `--replace` replace an item's nested items, or a heading's
+ whole section. New items take the marker, numbering and indent of the list they
+ join, so an item added after `b)` is `c)`, and `--renumber` then numbers the
+ items of the lists the edit touched in turn, so the items after it move up or
+ down by one. `--diff` prints a unified diff and `--stdout` prints the changed
+ file; otherwise the file is replaced in place, keeping its permissions, line
+ endings and final newline.
 
 `--lines A-B` selects whole lines instead of a block, whatever blocks they cut
 through: `7`, `10-20`, `30-$` for the rest of the file, or a list such as
@@ -873,10 +875,15 @@ enclosing `=over`.
 `reflow` rewraps paragraphs and list items. `--lines 10-20` and `--at SELECTOR`
 refill the paragraphs they select. `--all`, the default, rewraps only paragraphs
 with a line past the margin, so text wrapped by hand keeps its breaks wherever
-they already fit. It leaves out, and reports, any change that would alter what a
-formatter makes of the file. For markdown it compares the rendered HTML before
-and after. For POD it reads the file as Pod::Simple does, so text after `=cut`
-and data in a `=begin` region that broken POD leaves open stay as they are.
+they already fit. `--renumber` also numbers each ordered list's items in turn
+from its first, as `1.`, `2.`, `3.` or `a)`, `b)`, `c)`, in the whole file or in
+the lists `--lines` or `--at` pick. When a marker grows from `9.` to `10.`, the
+spaces after it take up the difference if they can, and otherwise the item's
+wrapped lines and nested blocks move with its text. It leaves out, and reports,
+any change that would alter what a formatter makes of the file. For markdown it
+compares the rendered HTML before and after. For POD it reads the file as
+Pod::Simple does, so text after `=cut` and data in a `=begin` region that broken
+POD leaves open stay as they are.
 
 In source code, such as `.c`, `.h`, `.xs`, `.rs`, `.pl`, `.pm`, `.sh` and `.py`
 files, `reflow`, `edit --reflow`, `substitute --reflow` and `check` work on

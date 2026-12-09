@@ -8,6 +8,7 @@ use std::ops::Range;
 pub(crate) mod cli;
 mod comments;
 mod editorconfig;
+pub(crate) mod labels;
 mod markdown;
 mod plain;
 mod pod;
