@@ -1,44 +1,89 @@
 ---
 name: cli-compose-documents
-description: Edit one heading, item, paragraph, line range or phrase of a text, markdown or POD file, check widths, or rewrap prose.
+description: Edit existing files from the command line instead of sed or perl -i - replace, insert, delete or move a block, line or line range; find and replace literally or by regex in one file or across git-tracked files; apply several edits atomically; check widths or rewrap prose in plain, markdown, POD or source files.
 metadata:
   version: "5"
 ---
 
-# Edit markdown and POD files
+# Edit existing files: prose, Changes, markdown, POD and source
 
-Use cli-compose-text edit to change part of an existing markdown or POD file
-instead of hand-editing wrapped text. Select the block with --at and a path
-such as 'heading:Release/item:Recheck', then choose --show, --replace,
---before, --after, --append, --delete or --reflow, or --done and --todo to
-tick or clear a checkbox. Give new content with the usual options, such as
---text, --list-item or --checklist-item. The tool keeps the list's marker and
-indent and wraps to the file's margin. A selector that matches no block or
-several blocks fails and lists the candidates, so --show first when unsure.
-Use --diff to review a change before writing it.
+Use cli-compose-text to change existing files instead of sed, perl -pi, a
+one-off script or hand-wrapping text. It works on prose and source code alike,
+changes only what it is asked to, and keeps every other byte, the permissions,
+line endings and final newline. A target that is missing or matches more than
+once fails without writing and lists the candidates with line numbers, so use
+--show or --diff first when unsure; --stdout prints the result instead.
 
-For plain files such as Perl Changes, or edits that do not fit a block, select
-whole lines with --lines A-B (30-$ runs to the end) and give --expect TEXT so
-the edit fails if the lines moved, or name one line by its text with --at
-'line:7.011'; --raw TEXT writes a line exactly as given, and --raw-file PATH
-(or - for stdin) writes a whole file, also with --at. Move a block or lines with
---move-before or --move-after and a line number or selector. Use
-cli-compose-text substitute FILE --find TEXT --with TEXT to change a phrase even
-where it was wrapped (spaces at the start of --find take in the indent, so
---with replaces it exactly), or add --regex for a pattern with $1 groups; it
-requires exactly one match unless --all or --count N is given, and --reflow
-rewraps the changed paragraphs.
+## Choose the target
 
-To make several changes to one file, run cli-compose-text batch FILE with edit
-and substitute steps separated by --then: every step selects from the original
-text, so earlier steps never shift later line numbers, and nothing is written
-unless every step succeeds. To rename something across a repository, use
-cli-compose-text sub FIND WITH [PATH...], which replaces every match in the
-files git tracks; review with --diff first.
+- --at SELECTOR names a block by a path of KIND:TEXT steps, such as
+  'heading:Release/item:Recheck'. KIND is heading, head1 to head6, list, item
+  or para; TEXT matches the start of the block's text, or else text inside it,
+  and a number picks the Nth block.
+- A last step line:TEXT names one line by its text, and line:/RE/ by a regular
+  expression, as in --at 'line:7.011' or 'item:Fix/line:wrapped'. A selector
+  of one line step works on any file, source code included.
+- --lines A-B selects whole lines: 7, 10-20, 30-$ or 1-3,9. Add --expect TEXT
+  so the edit fails if the lines have moved.
 
-The margin is the file's own when its prose is wrapped wider than 72; set it
-with --wrap-width N. Use cli-compose-text check FILE to find prose lines past
-the margin, and for POD the verbatim lines podcheck rejects. Use reflow with
---lines or --at after editing text yourself; reserve --all for files you own,
-because it rewraps every paragraph. Run cli-compose-text --help=documents for
-the full reference.
+## Edit
+
+Run cli-compose-text edit FILE TARGET ACTION [CONTENT]. Actions are --show,
+--replace (--subtree takes nested items or a whole section too), --before,
+--after, --append, --delete, --reflow, --done and --todo for checkboxes, and
+--move-before or --move-after WHERE, where WHERE is a line number, $ or a
+selector. There is no default action.
+
+Composed content, such as --text, --list-item or --checklist-item, takes the
+list marker and indent of its place and is wrapped to the margin. For code, or
+anything to be written exactly, give --raw TEXT once per line, or --raw-file
+PATH, with - for stdin; both work with --at and --lines.
+
+## Find and replace
+
+Run cli-compose-text substitute FILE --find TEXT --with TEXT. By default a space
+in --find matches any whitespace, line breaks and indentation included, so
+wrapped phrases are found, and spaces at the start or end take in the indent
+there, so --with replaces it exactly. --exact matches byte for byte, which suits
+code; --regex reads a pattern in which ^ and $ match at each line, and --with
+fills in $1 or ${name}. Either mode takes --word, --ignore-case, and --at or
+--lines to limit the search. One match is required unless --all or --count N is
+given; --reflow rewraps the prose the replacements changed.
+
+To rename something across a repository, cli-compose-text sub FIND WITH
+[PATH...] replaces every match in the files git tracks, the way git grep -l
+FIND | xargs perl -i -pe s/FIND/WITH/ would; it takes the substitute options
+anywhere, -- before a FIND that starts with a dash, and works out every file
+before writing any. substitute --git and substitute FILE... do the same with
+substitute's options. Review with --diff first.
+
+## Several changes at once
+
+cli-compose-text batch FILE STEP --then STEP ... runs edit and substitute steps,
+each written as its command without the FILE, as one change: every step selects
+from the original text, so earlier steps never shift later line numbers, and
+nothing is written unless every step succeeds and no two steps touch the same
+text. Use it for several exact-text replacements that must all apply. --script
+PATH, or - for stdin, reads one step per line. --format, --wrap-width, --stdout
+and --diff go before the first step.
+
+## Formats, margin, check and reflow
+
+The extension sets the format: .md for markdown, .pod for POD, .pm, .pl and .t
+for POD inside Perl, and .txt or none, as with Changes, for plain text, which
+is read line by line with list markers at any indent. --format markdown, pod
+or plain overrides it. Other files need --format only for block selectors,
+composed content and rewrapping.
+
+The margin is --wrap-width N, else .editorconfig max_line_length, else
+wrap_width from ~/.compose-commit.toml or 72, widened to the file's own margin
+when its prose is wrapped wider. cli-compose-text check FILE reports prose
+lines past it, and for POD the verbatim lines podcheck rejects. Use reflow
+with --at or --lines after editing text by hand; keep reflow --all for files
+you own, since it rewraps every paragraph.
+
+## Limits
+
+Moves keep their indent. Nothing understands code structure, so select a
+function body or a braced block by --lines or with --find on its exact text.
+Run cli-compose-text --help=documents for the full reference.

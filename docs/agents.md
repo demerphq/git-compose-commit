@@ -4,8 +4,8 @@ Both executables include the same twelve
 [Agent Skills](https://agentskills.io/specification): one cover skill for
 general text, one for Git commits, and focused skills for message composition,
 output, tables, lists, footers, charts, flowcharts, visual decorations, bubbles,
-and editing markdown and POD documents. They tell agents when and how to use the
-tool; `--help=TOPIC` supplies detailed syntax and examples.
+and editing existing files, prose or source. They tell agents when and how to
+use the tool; `--help=TOPIC` supplies detailed syntax and examples.
 
 List and inspect skills without invoking Git or loading user configuration:
 

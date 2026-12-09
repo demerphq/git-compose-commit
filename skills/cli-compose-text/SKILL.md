@@ -2,7 +2,7 @@
 name: cli-compose-text
 description: Compose structured, wrapped text from command-line arguments without invoking Git.
 metadata:
-  version: "3"
+  version: "4"
 ---
 
 # Compose structured text
@@ -15,8 +15,9 @@ cli-compose skills when a table, list, chart, or other feature fits.
 
 For a markdown or POD document, add --format=markdown or --format=pod, use
 --heading LEVEL:TEXT for headings and --code for code blocks; see
---help=formats. To change part of an existing markdown or POD file, use the
-cli-compose-documents skill rather than editing wrapped text by hand.
+--help=formats. To change an existing file of any kind, prose or source, use the
+cli-compose-documents skill rather than sed, perl -i or editing wrapped text by
+hand.
 
 When preparing a Git commit, follow the user's instructions and repository
 conventions. Use the git-compose-commit skill for the Git-specific workflow;
