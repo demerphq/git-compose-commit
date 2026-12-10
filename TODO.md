@@ -550,3 +550,29 @@ Two quirks found while fixing these are by design but surprise: rewrapping
 cannot refill an option's hanging description in plain text, since text set in
 aligned columns is left alone, and in plain text a line indented under a
 paragraph's first line rewraps as its continuation, as with fmt.
+
+## Keeping docs and code in step
+
+Ideas from December 2026, after 0.4.2. The first two work as a pair: one copies
+tested code into a document, the other copies a document's examples out so a
+test can run them.
+
+1. Include regions: markers such as <!-- include: t/example.t#synopsis -->
+   and <!-- /include --> whose contents a command refills from a file or from a
+   named region of one, the way --toc rebuilds a table of contents. Prior art:
+   mdBook {{#include}}, embedme, markdown-magic, cog. Files only: running a
+   command to fill a region, as cog and markdown-magic can, makes an edit
+   execute code and gives output that differs between machines.
+2. Extract code blocks, such as cct extract --code-block lang:perl, so a test
+   suite can run every example in a document. Prior art: rustdoc doctests,
+   mdbook test, Python doctest, codedown.
+3. Sort a list's items, sharing one --sort with the row sorting in idea 3 above,
+   for glossaries, dependency lists and changelog entries.
+4. Only if needed: read and set the YAML or TOML front matter of a markdown
+   file, top-level scalar keys only, so no full YAML parser is needed. Prior
+   art: yq --front-matter.
+
+Not planned: reformatting a whole file as mdformat or prettier do, since cct
+changes only what was asked and keeps diffs small; spell checking and smart
+quotes, which other tools do well; footnote renumbering, which our documents
+rarely need.
