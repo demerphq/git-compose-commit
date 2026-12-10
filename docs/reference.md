@@ -253,8 +253,9 @@ selected message margin.
 ## Tables
 
 Use `--table-head` to define comma-separated column headings. Add rows with
-`--table-row`, or
-pass several semicolon-separated rows to `--table-rows`:
+`--table-row`, or pass several semicolon-separated rows to `--table-rows`. Write
+`\,` for a comma and `\;` for a semicolon inside a cell, as in
+`--table-row '1\,000,ok'`:
 
 ```sh
 git-compose-commit \

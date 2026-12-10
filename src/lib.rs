@@ -1354,8 +1354,7 @@ fn parse_args(
                     let Section::Table { head, rows } = &mut sections[index] else {
                         unreachable!()
                     };
-                    for cells in value.split(';') {
-                        let row = parse_table_cells(cells);
+                    for row in parse_table_rows(&value) {
                         if row.len() != head.len() {
                             return Err(format!(
                                 "table row has {} cells, but its header has {}",
@@ -1584,10 +1583,43 @@ fn wrap_paragraph_at(text: &str, width: usize) -> String {
     lines.join("\n")
 }
 
-fn parse_table_cells(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(|cell| cell.trim().to_owned())
+/// Split `value` at each `separator` not escaped with a backslash. `\,`
+/// and `\;` keep their backslash here, so rows split first can still be
+/// split into cells; every other backslash is left as it is, since markdown
+/// and POD give it meaning of their own.
+fn split_unescaped(value: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut escaped = false;
+    for (at, ch) in value.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == separator {
+            parts.push(&value[start..at]);
+            start = at + ch.len_utf8();
+        }
+    }
+    parts.push(&value[start..]);
+    parts
+}
+
+/// The rows of a --table-rows value: semicolons separate them, and `\;`
+/// is a semicolon inside a cell.
+pub(crate) fn parse_table_rows(value: &str) -> Vec<Vec<String>> {
+    split_unescaped(value, ';')
+        .into_iter()
+        .map(parse_table_cells)
+        .collect()
+}
+
+/// The cells of a table row: commas separate them, and `\,` and `\;` are a
+/// comma and a semicolon inside a cell.
+pub(crate) fn parse_table_cells(value: &str) -> Vec<String> {
+    split_unescaped(value, ',')
+        .into_iter()
+        .map(|cell| cell.trim().replace("\\,", ",").replace("\\;", ";"))
         .collect()
 }
 

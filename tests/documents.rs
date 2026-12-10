@@ -2319,3 +2319,25 @@ fn as_numbers_keeps_a_list_apart_from_its_neighbour() {
     dir.ok(&["edit", "c.md", "--at", "item:a", "--as", "numbers"]);
     assert_eq!(dir.read("c.md"), "1. a\n\nText.\n\n1. one\n");
 }
+
+#[test]
+fn table_row_cells_take_escaped_commas() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.md",
+        "| Size | Note |\n|------|------|\n| 1    | one  |\n",
+    );
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "table:Size",
+        "--append",
+        "--table-rows",
+        r"1\,000,a\; b;2,c",
+    ]);
+    assert_eq!(
+        dir.read("a.md"),
+        "| Size  | Note |\n|-------|------|\n| 1     | one  |\n| 1,000 | a; b |\n| 2     | c    |\n"
+    );
+}

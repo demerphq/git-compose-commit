@@ -151,9 +151,10 @@ EDIT
 
   Markdown tables: --before, --after and --replace on a row, and --append on a
   table, take --table-row 'A,B,C' or --table-rows 'A,B;C,D'; a short row is
-  filled out with empty cells. --delete and the moves work on rows too. Any
-  edit that changes a table lines up its pipes, and --reflow on a table
-  does the same, keeping each column's alignment.
+  filled out with empty cells, and \, and \; are a comma and a semicolon in a
+  cell. --delete and the moves work on rows too. Any edit that changes a table
+  lines up its pipes, and --reflow on a table does the same, keeping each
+  column's alignment.
 
   --toc [--toc-levels A-B] Content: a markdown table of contents of the
               headings after it, levels 2-3 unless given, as a nested list of

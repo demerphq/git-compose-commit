@@ -1235,3 +1235,15 @@ fn config_sets_bullet_char_and_text_format() {
         .contains("plain, markdown or pod"));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn table_cells_escape_commas_and_semicolons() {
+    assert_eq!(
+        parse_table_rows(r"a\,b,c\;d;e,f\g"),
+        vec![vec!["a,b", "c;d"], vec!["e", r"f\g"]]
+    );
+    assert_eq!(
+        message(&["--table-head=A,B", r"--table-row=1\,000,x\;y"]),
+        "+-------+-----+\n| A     | B   |\n+-------+-----+\n| 1,000 | x;y |\n+-------+-----+\n"
+    );
+}

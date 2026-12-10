@@ -51,9 +51,10 @@ TABLES
   --table-row CELLS    Add a comma-separated row to that table
   --table-rows ROWS    Add several semicolon-separated rows
 
-  Rows must match the number of headings. Cells are trimmed and sized to fit.
-  CSV quoting and escaping are not supported. --th and --tr are shorter
-  aliases for --table-head and --table-row.
+  Rows must match the number of headings. Cells are trimmed and sized to fit;
+  write \, and \; for a comma or semicolon inside a cell. CSV quoting is not
+  supported. --th and --tr are shorter aliases for --table-head and
+  --table-row.
 
 LISTS
 

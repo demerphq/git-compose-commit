@@ -3828,7 +3828,7 @@ fn row_splice(
                 rows.push(crate::parse_table_cells(&value()?));
             }
             "--table-rows" | "--compose-table-rows" => {
-                rows.extend(value()?.split(';').map(crate::parse_table_cells));
+                rows.extend(crate::parse_table_rows(&value()?));
             }
             _ => {
                 return Err(format!(

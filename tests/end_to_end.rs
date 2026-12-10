@@ -222,7 +222,7 @@ fn help_switches_between_synopsis_and_detailed_guide() {
     assert!(detailed.contains("--note TEXT"));
     assert!(detailed.contains("--warning TEXT"));
     assert!(detailed.contains("--wrap-width N"));
-    assert!(detailed.contains("CSV quoting and escaping"));
+    assert!(detailed.contains(r"write \, and \; for a comma or semicolon"));
     assert!(detailed.contains("HOW IT WORKS"));
     assert!(detailed.contains("EXAMPLES"));
     assert!(detailed.contains("TABLES\n"));
