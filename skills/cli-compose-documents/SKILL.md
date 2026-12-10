@@ -1,8 +1,8 @@
 ---
 name: cli-compose-documents
-description: Use instead of sed, perl -i or hand edits to change an existing markdown, POD, plain-text or source file - edit a section, list item, paragraph or line; find and replace in one file or across git-tracked files; rewrap prose or comments after a change. It can also apply several edits atomically, renumber lists, move heading levels, turn paragraphs into code blocks and bullets into numbers; add, delete and line up markdown table rows; keep a table of contents current; check line widths, broken links, anchors and references in plain, markdown or POD files.
+description: Use instead of sed, perl -i or hand edits to change an existing markdown, POD, plain-text or source file - edit a section, list item, paragraph or line; find and replace in one file or across git-tracked files; rewrap prose or comments after a change. It can also apply several edits atomically, renumber lists, move heading levels, turn paragraphs into code blocks and bullets into numbers; add, delete and line up markdown table rows; keep a table of contents current; check line widths, broken links, anchors and references in plain, markdown or POD files; copy marked regions of tests or source into markdown and refresh them; print a document's code blocks for tests to run.
 metadata:
-  version: "14"
+  version: "15"
 ---
 
 # Edit existing files: prose, Changes, markdown, POD and source
@@ -13,10 +13,11 @@ changes only what it is asked to, and keeps every other byte, the permissions,
 line endings and final newline. A target that is missing or matches more than
 once fails without writing and lists the candidates with line numbers, so use
 --show or --diff first when unsure; --stdout prints the result instead. Success
-is silent apart from substitute's counts and notes on stderr; the exit status is
-1 when check finds problems and 2 when a command is refused, and a refused
-command writes nothing. Each command's --help prints its part of the guide, and
-edit --help the whole guide.
+is silent apart from the counts substitute and refresh give and notes on stderr;
+extract prints code. The exit status is 1 when check finds problems or extract
+finds no code, and 2 when a command is refused, and a refused command writes
+nothing. Each command's --help prints its part of the guide, and edit --help the
+whole guide.
 
 ## Common tasks
 
@@ -42,6 +43,9 @@ Each command below runs as cli-compose-text followed by what is shown.
 | Delete or move a table row                       | `edit README.md --at 'table:Option/row:--old' --delete`                                      |
 | Line up a table's pipes                          | `edit README.md --at 'table:Option' --reflow`, or `reflow README.md --tables`                |
 | Add a table of contents that stays current       | `edit README.md --at 'heading:Contents' --append --toc`                                      |
+| Copy part of a test into a document              | `edit README.md --at 'heading:Usage' --append --include t/basic.t#usage`                     |
+| Update includes and tables of contents           | `refresh README.md docs/*.md`                                                                |
+| Print a document's code blocks for tests         | `extract README.md --lang perl`, or `--json`                                                 |
 | Check widths, links, anchors and references      | `check README.md docs/*.md`                                                                  |
 | Refill a paragraph or comment after editing it   | `reflow FILE --at 'line:words in it'`, or `--lines N`                                        |
 | Rewrap every line past the margin                | `reflow FILE`                                                                                |
@@ -80,8 +84,8 @@ select table:HEADER and row:CELLS or row:N; rows take --table-row 'A,B,C' with
 changes a table lines up its pipes. --toc [--toc-levels 2-3], with --append on a
 heading or --before or --after, writes a table of contents between <!-- toc 2-3
 --> and <!-- /toc --> markers. Every command that changes the file, substitute,
-sub and batch included, rebuilds it and says so on stderr; reflow rebuilds one
-edited by hand, and a list between another tool's markers, such as
+sub and batch included, rebuilds it and says so on stderr; refresh or reflow
+rebuilds one edited by hand, and a list between another tool's markers, such as
 markdown-toc's <!-- toc -->, is left alone. Delete one with --lines A-B
 --delete. For code, or anything to be written exactly, give --raw TEXT once per
 line, or --raw-file PATH, with - for stdin; both work with --at and --lines.
@@ -132,14 +136,36 @@ wrap_width from ~/.compose-commit.toml or 72, widened to the file's own margin
 when its prose is wrapped wider. cli-compose-text check FILE reports prose,
 comment and quoted lines past it, and for POD the verbatim lines podcheck
 rejects. For markdown it also reports links to anchors or files that do not
-exist, undefined `[text][ref]` references and a stale table of contents. Use
-reflow with --at or --lines to refill text after editing it by hand. reflow
-FILE, or --all, rewraps only paragraphs with a line past the margin, rebuilds
-this tool's tables of contents and leaves the rest alone. reflow --renumber also
-numbers ordered lists in turn from each list's first item, 1, 2, 3 or a), b),
-c), in the whole file or the lists --lines or --at pick. reflow --tables lines
-up the pipes of every markdown table; without it only the tables --lines or --at
-reach are touched.
+exist, undefined `[text][ref]` references, a stale table of contents and an
+include region out of step with its file. Use reflow with --at or --lines to
+refill text after editing it by hand. reflow FILE, or --all, rewraps only
+paragraphs with a line past the margin, rebuilds this tool's tables of contents
+and leaves the rest alone. reflow --renumber also numbers ordered lists in turn
+from each list's first item, 1, 2, 3 or a), b), c), in the whole file or the
+lists --lines or --at pick. reflow --tables lines up the pipes of every markdown
+table; without it only the tables --lines or --at reach are touched.
+
+## Include regions and code examples
+
+--include 'FILE[#ANCHOR] [raw | lang=LANG]' is content of its own, like --toc,
+for --append on a heading, --before, --after or --replace: a copy of FILE,
+relative to the document, between <!-- include FILE#ANCHOR --> and <!-- /include
+--> markers, so a document shows the code its tests run. #ANCHOR copies the
+lines between ones holding ANCHOR: name and ANCHOR_END: name, as mdBook marks
+them, usually in comments; anchor lines are dropped and the shared indent
+removed. Code is fenced in the language its extension suggests, or LANG;
+markdown, or any file with raw, is copied as it is. FILE must be inside the
+document's repository. Other commands never update the copy: cli-compose-text
+refresh FILE... updates every include region and table of contents, all files or
+none, and check reports a stale or unreadable one.
+
+cli-compose-text extract FILE... prints the code blocks of markdown and POD
+files, a blank line between them, for a test to run a document's examples:
+markdown code without fences, and each run of POD verbatim paragraphs as one
+block, dedented. --at SELECTOR limits it to one block's code, --lang LANG to
+markdown code whose info string starts with LANG (perl matches perl,ignore), and
+--json prints an array of {file, line, lang, info, text}, line being where the
+code starts. Exit status 1 means no code was found.
 
 ## Comments in source code
 

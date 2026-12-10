@@ -2081,6 +2081,12 @@ make test
 ## Old
 
 Stale old phrase, see plan A.
+
+## Usage
+
+```perl
+use Tool;
+```
 ";
 
 #[test]
@@ -2099,6 +2105,11 @@ fn every_indexed_task_command_runs() {
         let dir = Scratch::new();
         dir.write("README.md", TASKS);
         dir.write("TODO.md", TASKS);
+        fs::create_dir(dir.0.join("t")).expect("create t");
+        dir.write(
+            "t/basic.t",
+            "# ANCHOR: usage\nuse Tool;\n# ANCHOR_END: usage\n",
+        );
         let git = |args: &[&str]| {
             let status = Command::new("git")
                 .args(args)
@@ -2578,4 +2589,336 @@ fn renumbering_tables_and_contents_follow_one_edit_together() {
         dir.read("a.md"),
         "# T\n\n<!-- toc 2-2 -->\n\n- [Renamed](#renamed)\n\n<!-- /toc -->\n\n## Renamed\n\n1. zero\n2. one\n3. two\n\n| a         | b   |\n|-----------|-----|\n| wide cell | 2   |\n"
     );
+}
+
+/// A repository with a test file holding a marked region, and a document
+/// in a subdirectory.
+fn include_repo() -> Scratch {
+    let dir = Scratch::new();
+    for sub in [".git", "t", "docs"] {
+        fs::create_dir(dir.0.join(sub)).expect("create directory");
+    }
+    dir.write(
+        "t/basic.t",
+        "use Test::More;\nsub example {\n    # ANCHOR: synopsis\n    my $doc = Doc->new;\n\n    $doc->save;\n    # ANCHOR_END: synopsis\n}\ndone_testing;\n",
+    );
+    dir.write(
+        "docs/README.md",
+        "# Doc\n\n## Contents\n\n<!-- toc 2-2 -->\n<!-- /toc -->\n\n## Synopsis\n\nIntro.\n\n## Other\n\nText.\n",
+    );
+    dir
+}
+
+#[test]
+fn include_regions_are_inserted_checked_and_refreshed() {
+    let dir = include_repo();
+    dir.ok(&[
+        "edit",
+        "docs/README.md",
+        "--at",
+        "heading:Synopsis",
+        "--append",
+        "--include",
+        "../t/basic.t#synopsis",
+    ]);
+    let region = "<!-- include ../t/basic.t#synopsis -->\n\n```perl\nmy $doc = Doc->new;\n\n$doc->save;\n```\n\n<!-- /include -->\n";
+    assert_eq!(
+        dir.read("docs/README.md"),
+        format!("# Doc\n\n## Contents\n\n<!-- toc 2-2 -->\n\n- [Synopsis](#synopsis)\n- [Other](#other)\n\n<!-- /toc -->\n\n## Synopsis\n\nIntro.\n\n{region}\n## Other\n\nText.\n")
+    );
+    dir.ok(&["check", "docs/README.md"]);
+
+    // An unrelated edit does not read the included file again.
+    let source = dir.read("t/basic.t").replace("save", "store");
+    dir.write("t/basic.t", &source);
+    dir.ok(&[
+        "edit",
+        "docs/README.md",
+        "--at",
+        "para:Text",
+        "--replace",
+        "--text",
+        "More.",
+    ]);
+    assert!(dir.read("docs/README.md").contains("$doc->save;\n"));
+    let checked = dir.run(&["check", "docs/README.md"]);
+    assert_eq!(checked.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&checked.stdout),
+        "docs/README.md:16: the include is out of date; cli-compose-text refresh updates it\n"
+    );
+
+    // refresh --diff shows the change without writing or reporting it.
+    let shown = dir.run(&["refresh", "docs/README.md", "--diff"]);
+    assert!(shown.status.success());
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("-$doc->save;\n+$doc->store;\n"));
+    assert!(shown.stderr.is_empty(), "{shown:?}");
+    assert!(dir.read("docs/README.md").contains("$doc->save;\n"));
+
+    let refreshed = dir.run(&["refresh", "docs/README.md"]);
+    assert!(refreshed.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&refreshed.stderr),
+        "docs/README.md: 1 region refreshed\n"
+    );
+    assert!(dir.read("docs/README.md").contains("$doc->store;\n"));
+    dir.ok(&["check", "docs/README.md"]);
+    // Nothing left to do: no note, no write.
+    let again = dir.run(&["refresh", "docs/README.md"]);
+    assert!(
+        again.status.success() && again.stderr.is_empty(),
+        "{again:?}"
+    );
+
+    // refresh rebuilds a table of contents edited by hand too.
+    let stale = dir
+        .read("docs/README.md")
+        .replace("- [Other](#other)\n", "");
+    dir.write("docs/README.md", &stale);
+    dir.ok(&["refresh", "docs/README.md"]);
+    assert!(dir.read("docs/README.md").contains("- [Other](#other)\n"));
+}
+
+#[test]
+fn include_refuses_unsafe_or_broken_specs() {
+    let dir = include_repo();
+    let base = dir.read("docs/README.md");
+    let include = |spec: &str| {
+        dir.fails(&[
+            "edit",
+            "docs/README.md",
+            "--at",
+            "heading:Other",
+            "--append",
+            "--include",
+            spec,
+        ])
+    };
+    assert!(include("/etc/passwd").contains("is an absolute path"));
+    // The repository bounds what may be included, symlinks resolved.
+    let outside = dir.0.parent().unwrap().join(format!(
+        "cli-compose-text-outside-{}.txt",
+        std::process::id()
+    ));
+    fs::write(&outside, "secret\n").unwrap();
+    let escape = format!("../../{}", outside.file_name().unwrap().to_str().unwrap());
+    assert!(include(&escape).contains("outside the document's repository"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, dir.0.join("docs/link.txt")).unwrap();
+        assert!(include("link.txt").contains("outside the document's repository"));
+    }
+    fs::remove_file(&outside).unwrap();
+    assert!(include("../t/basic.t#nope").contains("../t/basic.t has no ANCHOR: nope line"));
+    assert!(include("../t/missing.t").contains("could not read ../t/missing.t"));
+    assert!(include("../t/basic.t raw lang=perl").contains("raw or has a language, not both"));
+    assert!(include("../t/basic.t fenced").contains("unknown include option 'fenced'"));
+    // Markers inside a raw copy would end its region early.
+    dir.write(
+        "docs/part.md",
+        "Text.\n\n<!-- include x.md -->\n<!-- /include -->\n",
+    );
+    assert!(include("part.md").contains("holds include or table of contents markers"));
+    assert!(dir
+        .fails(&[
+            "edit",
+            "docs/README.md",
+            "--at",
+            "heading:Other",
+            "--append",
+            "--include",
+            "part.md",
+            "--text",
+            "x",
+        ])
+        .contains("--include is content on its own"));
+    dir.write("notes.txt", "Notes.\n");
+    assert!(dir
+        .fails(&[
+            "edit",
+            "notes.txt",
+            "--lines",
+            "1",
+            "--after",
+            "--include",
+            "t/basic.t"
+        ])
+        .contains("--include works on markdown"));
+    assert!(dir
+        .fails(&["refresh", "notes.txt"])
+        .contains("refresh works on markdown"));
+    assert_eq!(dir.read("docs/README.md"), base);
+
+    // check reports a region whose file has gone, and refresh refuses to
+    // write anything while one does, in any of its files.
+    dir.ok(&[
+        "edit",
+        "docs/README.md",
+        "--at",
+        "heading:Synopsis",
+        "--append",
+        "--include",
+        "../t/basic.t#synopsis",
+    ]);
+    dir.write(
+        "docs/other.md",
+        "# Other\n\n<!-- toc 1-1 -->\n<!-- /toc -->\n",
+    );
+    fs::remove_file(dir.0.join("t/basic.t")).unwrap();
+    let checked = dir.run(&["check", "docs/README.md"]);
+    assert_eq!(checked.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&checked.stdout)
+        .starts_with("docs/README.md:16: include: could not read ../t/basic.t"));
+    let other = dir.read("docs/other.md");
+    assert!(dir
+        .fails(&["refresh", "docs/other.md", "docs/README.md"])
+        .contains("docs/README.md:16: could not read ../t/basic.t"));
+    assert_eq!(dir.read("docs/other.md"), other);
+}
+
+#[test]
+fn include_fences_raw_text_and_batches() {
+    let dir = include_repo();
+    // The fence outgrows any run of backticks in the text, and lang= names
+    // the language.
+    dir.write("t/fence.txt", "a\n```\nb\n````\n");
+    dir.ok(&[
+        "edit",
+        "docs/README.md",
+        "--lines",
+        "1",
+        "--after",
+        "--include",
+        "../t/fence.txt lang=text",
+    ]);
+    assert!(dir.read("docs/README.md").starts_with(
+        "# Doc\n\n<!-- include ../t/fence.txt lang=text -->\n\n`````text\na\n```\nb\n````\n`````\n\n<!-- /include -->\n\n## Contents"
+    ));
+    // Markdown is copied raw, and a batch step may include.
+    dir.write("docs/part.md", "Shared **text**.\n\n- one\n");
+    dir.ok(&[
+        "batch",
+        "docs/README.md",
+        "edit",
+        "--at",
+        "heading:Other",
+        "--append",
+        "--include",
+        "part.md",
+        "--then",
+        "edit",
+        "--at",
+        "para:Intro",
+        "--replace",
+        "--text",
+        "Start.",
+    ]);
+    let doc = dir.read("docs/README.md");
+    assert!(doc.contains("Start.\n"));
+    assert!(doc.ends_with(
+        "## Other\n\nText.\n\n<!-- include part.md -->\n\nShared **text**.\n\n- one\n\n<!-- /include -->\n"
+    ));
+    dir.ok(&["check", "docs/README.md"]);
+    // Two regions in one file are refreshed together.
+    dir.write("t/fence.txt", "c\n");
+    dir.write("docs/part.md", "Changed.\n");
+    let refreshed = dir.run(&["refresh", "docs/README.md"]);
+    assert_eq!(
+        String::from_utf8_lossy(&refreshed.stderr),
+        "docs/README.md: 2 regions refreshed\n"
+    );
+    let doc = dir.read("docs/README.md");
+    assert!(doc.contains("```text\nc\n```\n"));
+    assert!(doc.contains("<!-- include part.md -->\n\nChanged.\n\n<!-- /include -->\n"));
+}
+
+const EXAMPLES: &str = "\
+# Examples
+
+Run it:
+
+```perl,ignore
+print \"hi\\n\";
+```
+
+## Shell
+
+- In a list:
+
+  ```sh
+  make test
+  ```
+
+Indented:
+
+    plain code
+
+```Perl
+1;
+```
+";
+
+#[test]
+fn extract_prints_code_blocks() {
+    let dir = Scratch::new();
+    dir.write("a.md", EXAMPLES);
+    assert_eq!(
+        dir.ok(&["extract", "a.md"]),
+        "print \"hi\\n\";\n\nmake test\n\nplain code\n\n1;\n"
+    );
+    assert_eq!(
+        dir.ok(&["extract", "a.md", "--lang", "perl"]),
+        "print \"hi\\n\";\n\n1;\n"
+    );
+    assert_eq!(
+        dir.ok(&["extract", "a.md", "--at", "heading:Shell", "--json"]),
+        "[\n  {\"file\": \"a.md\", \"line\": 14, \"lang\": \"sh\", \"info\": \"sh\", \"text\": \"make test\\n\"},\n  {\"file\": \"a.md\", \"line\": 19, \"lang\": null, \"info\": \"\", \"text\": \"plain code\\n\"},\n  {\"file\": \"a.md\", \"line\": 22, \"lang\": \"Perl\", \"info\": \"Perl\", \"text\": \"1;\\n\"}\n]\n"
+    );
+    let json = dir.ok(&["extract", "--json", "a.md", "--lang", "perl"]);
+    assert!(json.contains("\"line\": 6, \"lang\": \"perl\", \"info\": \"perl,ignore\""));
+    // Nothing found is status 1, as with grep.
+    let none = dir.run(&["extract", "a.md", "--lang", "python", "--json"]);
+    assert_eq!(none.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&none.stdout), "[]\n");
+    assert!(String::from_utf8_lossy(&none.stderr).contains("no code blocks found"));
+    dir.write("notes.txt", "Notes.\n");
+    assert!(dir
+        .fails(&["extract", "notes.txt"])
+        .contains("extract works on markdown and POD"));
+    assert!(dir
+        .fails(&["extract", "a.md", "notes.txt", "--at", "heading:Shell"])
+        .contains("--at takes a single file"));
+}
+
+#[test]
+fn extract_joins_pod_verbatim_runs() {
+    let dir = Scratch::new();
+    dir.write(
+        "Mod.pm",
+        "package Mod;\n1;\n__END__\n\n=head1 SYNOPSIS\n\n    use Mod;\n    my $m = Mod->new;\n\n      $m->run;\n\n=head1 METHODS\n\n=over 4\n\n=item new\n\n        Mod->new(x => 1);\n\n=back\n\n=cut\n",
+    );
+    dir.write("b.md", "```perl\n2;\n```\n");
+    assert_eq!(
+        dir.ok(&["extract", "Mod.pm"]),
+        "use Mod;\nmy $m = Mod->new;\n\n  $m->run;\n\nMod->new(x => 1);\n"
+    );
+    let json = dir.ok(&["extract", "Mod.pm", "--json", "--at", "head1:METHODS"]);
+    assert_eq!(
+        json,
+        "[\n  {\"file\": \"Mod.pm\", \"line\": 18, \"lang\": null, \"info\": \"\", \"text\": \"Mod->new(x => 1);\\n\"}\n]\n"
+    );
+    // --lang passes over POD's unlabelled code in a mixed list of files.
+    assert_eq!(
+        dir.ok(&["extract", "--lang", "perl", "Mod.pm", "b.md"]),
+        "2;\n"
+    );
+}
+
+#[test]
+fn refresh_and_extract_have_their_own_help() {
+    let dir = Scratch::new();
+    let refresh = dir.ok(&["refresh", "--help"]);
+    assert!(refresh.contains("REFRESH\n") && !refresh.contains("\nSUBSTITUTE\n"));
+    let extract = dir.ok(&["extract", "--help"]);
+    assert!(extract.contains("EXTRACT\n") && extract.contains("SELECTORS\n"));
 }

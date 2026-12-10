@@ -11,6 +11,8 @@ Commands:
   batch       Apply several edits and substitutions to a file in one write
   reflow      Rewrap paragraphs and list items
   check       Report lines past the margin
+  refresh     Update include regions and tables of contents
+  extract     Print the code blocks of markdown and POD files
 
 Run cli-compose-text COMMAND --help for a command's options. The file
 commands share one page, also shown by --help=documents. Message options are

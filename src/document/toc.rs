@@ -43,49 +43,16 @@ pub(crate) fn parse_levels(text: &str) -> Option<(usize, usize)> {
     ((1..=6).contains(&low) && (low..=6).contains(&high)).then_some((low, high))
 }
 
-/// The comment text of a line that is nothing but an HTML comment.
-fn comment(line: &str) -> Option<&str> {
-    line.trim()
-        .strip_prefix("<!--")?
-        .strip_suffix("-->")
-        .map(str::trim)
-}
-
 /// The tables of contents in `src`, skipping markers inside fenced code.
 pub(crate) fn regions(src: &str) -> Vec<Region> {
     let mut found = Vec::new();
     let mut open: Option<(usize, (usize, usize))> = None;
-    let mut fence: Option<String> = None;
-    let mut offset = 0;
-    for line in src.split_inclusive('\n') {
-        let start = offset;
-        offset += line.len();
-        let trimmed = line.trim_start();
-        let run: String = trimmed
-            .chars()
-            .take_while(|&ch| ch == '`' || ch == '~')
-            .collect();
-        if let Some(open_fence) = &fence {
-            if run.len() >= open_fence.len()
-                && run.starts_with(&open_fence[..1])
-                && trimmed[run.len()..].trim().is_empty()
-            {
-                fence = None;
-            }
-            continue;
-        }
-        if run.len() >= 3 && run.chars().all(|ch| ch == run.as_bytes()[0] as char) {
-            fence = Some(run);
-            continue;
-        }
-        let Some(text) = comment(line) else {
-            continue;
-        };
+    for (line, text) in super::markdown::marker_comments(src) {
         if text == "/toc" {
             if let Some((body, levels)) = open.take() {
                 found.push(Region {
                     body,
-                    end: start,
+                    end: line.start,
                     levels,
                 });
             }
@@ -98,7 +65,7 @@ pub(crate) fn regions(src: &str) -> Vec<Region> {
                 parse_levels(rest)
             };
             if let Some(levels) = levels {
-                open = Some((offset, levels));
+                open = Some((line.end, levels));
             }
         }
     }

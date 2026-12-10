@@ -355,3 +355,43 @@ pub(crate) fn is_fence(line: &str) -> bool {
     let line = line.trim();
     line.len() >= 3 && (line.chars().all(|ch| ch == '`') || line.chars().all(|ch| ch == '~'))
 }
+
+/// Each line that is nothing but an HTML comment, outside fenced code:
+/// the line's byte range and the comment's text, trimmed. Tables of
+/// contents and include regions are marked by such lines.
+pub(crate) fn marker_comments(src: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    let mut found = Vec::new();
+    let mut fence: Option<String> = None;
+    let mut offset = 0;
+    for line in src.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let trimmed = line.trim_start();
+        let run: String = trimmed
+            .chars()
+            .take_while(|&ch| ch == '`' || ch == '~')
+            .collect();
+        if let Some(open_fence) = &fence {
+            if run.len() >= open_fence.len()
+                && run.starts_with(&open_fence[..1])
+                && trimmed[run.len()..].trim().is_empty()
+            {
+                fence = None;
+            }
+            continue;
+        }
+        if run.len() >= 3 && run.chars().all(|ch| ch == run.as_bytes()[0] as char) {
+            fence = Some(run);
+            continue;
+        }
+        let comment = line
+            .trim()
+            .strip_prefix("<!--")
+            .and_then(|rest| rest.strip_suffix("-->"))
+            .map(str::trim);
+        if let Some(text) = comment {
+            found.push((start..offset, text));
+        }
+    }
+    found
+}

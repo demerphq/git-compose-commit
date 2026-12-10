@@ -805,12 +805,13 @@ is written exactly as given.
 
 A command that fails writes nothing, and a file is written through a temporary
 file renamed into place. On success `edit`, `check` and `reflow` print nothing,
-and `substitute` and `sub` print how many places changed in each file. Notes,
-such as a rebuilt table of contents or list numbers left out of turn, go to
-standard error; `--diff` and `--stdout` show the result instead of writing it.
-The exit status is 0 on success, 1 when `check` finds problems, and 2 when a
-command is refused or fails. `cli-compose-text edit --help` prints the whole
-guide, and each other command's `--help` prints its own part.
+`substitute` and `sub` print how many places changed in each file, `refresh` how
+many regions it brought up to date, and `extract` prints code. Notes, such as a
+rebuilt table of contents or list numbers left out of turn, go to standard
+error; `--diff` and `--stdout` show the result instead of writing it. The exit
+status is 0 on success, 1 when `check` finds problems or `extract` finds no
+code, and 2 when a command is refused or fails. `cli-compose-text edit --help`
+prints the whole guide, and each other command's `--help` prints its own part.
 
 The common tasks, each run as `cli-compose-text` followed by what is shown:
 
@@ -834,6 +835,9 @@ The common tasks, each run as `cli-compose-text` followed by what is shown:
 | Delete or move a table row                       | `edit README.md --at 'table:Option/row:--old' --delete`                                      |
 | Line up a table's pipes                          | `edit README.md --at 'table:Option' --reflow`, or `reflow README.md --tables`                |
 | Add a table of contents that stays current       | `edit README.md --at 'heading:Contents' --append --toc`                                      |
+| Copy part of a test into a document              | `edit README.md --at 'heading:Usage' --append --include t/basic.t#usage`                     |
+| Update includes and tables of contents           | `refresh README.md docs/*.md`                                                                |
+| Print a document's code blocks for tests         | `extract README.md --lang perl`, or `--json`                                                 |
 | Check widths, links, anchors and references      | `check README.md docs/*.md`                                                                  |
 | Refill a paragraph or comment after editing it   | `reflow FILE --at 'line:words in it'`, or `--lines N`                                        |
 | Rewrap every line past the margin                | `reflow FILE`                                                                                |
@@ -889,11 +893,11 @@ that changes a table lines up its pipes, keeping each column's alignment.
 3 unless `--toc-levels A-B` says otherwise, written as a nested list of links
 between `<!-- toc 2-3 -->` and `<!-- /toc -->` markers. The markers record the
 levels, so every command that changes the file rebuilds the list, `check`
-reports one edited by hand out of step with the headings, and `reflow` rebuilds
-it. A command that rebuilds a list already in the file says so on standard
-error. Only markers with a level range are read, so a list between another
-tool's markers, such as markdown-toc's `<!-- toc -->`, is left to that tool. To
-remove a table of contents, delete its lines, markers included, with
+reports one edited by hand out of step with the headings, and `refresh` or
+`reflow` rebuilds it. A command that rebuilds a list already in the file says so
+on standard error. Only markers with a level range are read, so a list between
+another tool's markers, such as markdown-toc's `<!-- toc -->`, is left to that
+tool. To remove a table of contents, delete its lines, markers included, with
 `--lines A-B --delete`. Anchors follow GitHub's, numbering repeated headings
 `-1`, `-2`. `--done` and `--todo` tick or clear a markdown item's checkbox
 without retyping its text:
@@ -985,12 +989,38 @@ blocks: 78 columns, counting a base indent of 4 and the indent of every
 enclosing `=over`. For markdown it also reports a table of contents out of step
 with the headings; a link to an `#anchor` that no heading, explicit `{#id}` or
 HTML `id` gives, in the file or in another markdown file it links to; a relative
-link to a file that does not exist; and a `[text][ref]` or `[ref][]` reference
-with no definition. Anchors follow GitHub's, which are lower case; a browser
+link to a file that does not exist; a `[text][ref]` or `[ref][]` reference with
+no definition; and an include region out of step with its file, or whose file or
+anchor cannot be read. Anchors follow GitHub's, which are lower case; a browser
 matches a fragment exactly, so a link that matches only when case is ignored,
 such as `#Install`, is a note. A bare `[ref]` is too common in prose to report.
 A reference definition nothing uses, a heading that skips a level, and such a
 case difference are notes, which do not fail the check.
+
+`--include 'FILE[#ANCHOR] [raw | lang=LANG]'` is content of its own, like
+`--toc`: a copy of FILE, named relative to the document, between
+`<!-- include FILE#ANCHOR -->` and `<!-- /include -->` markers, so a document
+shows the code its tests run. `#ANCHOR` copies only the lines between one
+holding `ANCHOR: name` and one holding `ANCHOR_END: name`, usually comments, as
+mdBook marks them; lines marking any anchor are left out, and the indent the
+lines share is removed. Code is fenced in the language its extension suggests,
+or LANG, with a fence longer than any run of backticks in it; markdown, or any
+file with `raw`, is copied as it is. FILE must resolve, symlinks followed,
+inside the document's repository, so a document from elsewhere cannot copy
+private files into itself. Other commands leave the copy alone, since updating
+it reads other files: `cli-compose-text refresh FILE...` brings every include
+region and table of contents up to date, reading every file before it writes
+any, and `check` reports a copy out of step with its file.
+
+`cli-compose-text extract FILE...` prints the code blocks of markdown and POD
+files for a test suite to run, with a blank line between them: markdown code
+without its fences or the indent of a list item around it, and POD verbatim
+paragraphs with only blank lines between them as one block, without the indent
+they share. `--at SELECTOR` takes only the code inside one block, `--lang LANG`
+only markdown code whose info string starts with LANG, so `perl` matches
+`perl,ignore`, and `--json` prints an array with each block's `file`, the `line`
+its code starts on, `lang`, the whole `info` string and its `text`. The exit
+status is 1 when no block is found.
 
 `reflow` rewraps paragraphs and list items. `--lines 10-20` and `--at SELECTOR`
 refill the paragraphs they select. `--all`, the default, rewraps only paragraphs

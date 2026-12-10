@@ -555,9 +555,14 @@ paragraph's first line rewraps as its continuation, as with fmt.
 
 Ideas from December 2026, after 0.4.2. The first two work as a pair: one copies
 tested code into a document, the other copies a document's examples out so a
-test can run them.
+test can run them. Both are done, as edit --include, refresh and extract. Left
+for when a need shows: include regions in POD, which has no comment that
+survives every formatter; line ranges such as file.pl#L5-L20, which drift
+silently as the file changes; refresh --git; and keeping reflow and check away
+from a raw markdown copy, which reflow can rewrap so that check then reports it
+out of date.
 
-1. Include regions: markers such as <!-- include: t/example.t#synopsis -->
+1. Include regions: markers such as <!-- include t/example.t#synopsis -->
    and <!-- /include --> whose contents a command refills from a file or from a
    named region of one, the way --toc rebuilds a table of contents. Prior art:
    mdBook {{#include}}, embedme, markdown-magic, cog. Files only: running a

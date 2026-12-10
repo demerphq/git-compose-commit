@@ -11,6 +11,18 @@ pub(super) fn toc_insert(
     levels: (usize, usize),
 ) -> Result<Splice, String> {
     let markers = format!("{}\n{}\n", toc::marker(levels), toc::CLOSING);
+    region_insert(doc, target, action, markers, "--toc")
+}
+
+/// A marked region, such as a table of contents or an include, placed as
+/// composed content would be: `option` names the content for errors.
+pub(super) fn region_insert(
+    doc: &Doc,
+    target: &Target,
+    action: Action,
+    markers: String,
+    option: &str,
+) -> Result<Splice, String> {
     let range = match target {
         Target::Block(index) => doc.blocks[*index].range.clone(),
         Target::Lines(spans) => spans[0].clone(),
@@ -35,7 +47,7 @@ pub(super) fn toc_insert(
                 .map_or(block.own.end, |child| doc.blocks[child].range.end);
             insert(end, format!("\n{markers}"))
         }
-        _ => return Err("--append --toc takes a heading".into()),
+        _ => return Err(format!("--append {option} takes a heading")),
     })
 }
 

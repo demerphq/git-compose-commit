@@ -8,6 +8,7 @@ use std::ops::Range;
 pub(crate) mod cli;
 mod comments;
 mod editorconfig;
+mod include;
 pub(crate) mod labels;
 mod markdown;
 mod plain;
@@ -249,7 +250,6 @@ impl Doc {
 
     /// The block a selector names; a selector ending in a line step is
     /// refused, since a line is not a block.
-    #[cfg(test)]
     pub(crate) fn resolve(&self, selector: &str) -> Result<usize, String> {
         match self.resolve_target(selector)? {
             Selected::Block(index) => Ok(index),

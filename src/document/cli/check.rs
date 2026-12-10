@@ -75,11 +75,20 @@ pub(super) fn markdown_problems(doc: &Doc, path: &std::path::Path) -> Vec<String
         .iter()
         .map(|splice| {
             format!(
-                "{}: the table of contents is out of date; cli-compose-text reflow rebuilds it",
+                "{}: the table of contents is out of date; cli-compose-text refresh rebuilds it",
                 doc.line_of(splice.range.start) - 1
             )
         })
         .collect();
+    for (line, update) in include_updates(doc, path) {
+        match update {
+            Ok(None) => {}
+            Ok(Some(_)) => problems.push(format!(
+                "{line}: the include is out of date; cli-compose-text refresh updates it"
+            )),
+            Err(error) => problems.push(format!("{line}: include: {error}")),
+        }
+    }
     let label = |text: &str| normalize_label(text);
     let broken = RefCell::new(Vec::new());
     let callback = |link: pulldown_cmark::BrokenLink<'_>| {

@@ -10,6 +10,8 @@ use std::process::ExitCode;
 mod batch;
 mod check;
 mod convert;
+mod extract;
+mod include;
 mod lists;
 mod reflow;
 mod substitute;
@@ -19,6 +21,8 @@ use batch::*;
 pub(super) use check::check_doc;
 use check::*;
 use convert::*;
+use extract::*;
+use include::*;
 use lists::*;
 use reflow::*;
 pub(super) use reflow::{reflow_candidates, reflow_splices};
@@ -42,7 +46,16 @@ const POD_VERBATIM_LIMIT: usize = 78;
 /// podcheck's base indent for verbatim text.
 const POD_BASE_INDENT: usize = 4;
 
-pub(crate) const SUBCOMMANDS: &[&str] = &["edit", "check", "reflow", "substitute", "sub", "batch"];
+pub(crate) const SUBCOMMANDS: &[&str] = &[
+    "edit",
+    "check",
+    "reflow",
+    "substitute",
+    "sub",
+    "batch",
+    "refresh",
+    "extract",
+];
 
 pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> {
     if args.len() == 1 && matches!(args[0].to_str(), Some("-h" | "--help")) {
@@ -56,6 +69,8 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> 
         "substitute" => substitute(args),
         "batch" => batch(args),
         "sub" => sub(args),
+        "refresh" => refresh(args),
+        "extract" => extract(args),
         _ => unreachable!(),
     }
 }
@@ -72,6 +87,8 @@ fn subcommand_help(command: &str) -> String {
         "batch" => &["BATCH"],
         "check" => &["CHECK"],
         "reflow" => &["REFLOW", "SELECTORS"],
+        "refresh" => &["REFRESH"],
+        "extract" => &["EXTRACT", "SELECTORS"],
         _ => return guide.to_owned(),
     };
     let mut opening = String::new();
@@ -566,6 +583,8 @@ struct EditStep {
     lang: Option<String>,
     /// Insert a table of contents listing these heading levels.
     toc: Option<(usize, usize)>,
+    /// Insert an include region for this spec.
+    include: Option<String>,
 }
 
 impl EditStep {
@@ -621,6 +640,7 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
     let mut renumber = false;
     let mut toc = false;
     let mut toc_levels = None;
+    let mut include = None;
     let mut compose_args = Vec::new();
     let mut iter = args.iter();
     while let Some(raw) = iter.next() {
@@ -692,6 +712,17 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
             renumber = true;
         } else if arg == "--toc" {
             toc = true;
+        } else if arg == "--include" || arg.starts_with("--include=") {
+            let value = match arg.strip_prefix("--include=") {
+                Some(value) => value.to_owned(),
+                None => text(
+                    iter.next().ok_or("--include requires FILE[#ANCHOR]")?,
+                    "--include",
+                )?,
+            };
+            if include.replace(value).is_some() {
+                return Err("--include may only be given once".into());
+            }
         } else if arg == "--toc-levels" || arg.starts_with("--toc-levels=") {
             let value = match arg.strip_prefix("--toc-levels=") {
                 Some(value) => value.to_owned(),
@@ -803,12 +834,24 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
         return Err("--toc-levels goes with --toc".into());
     }
     let toc = toc.then(|| toc_levels.unwrap_or(toc::DEFAULT_LEVELS));
-    if toc.is_some() && (!takes_content || !compose_args.is_empty() || !raw_content.is_empty()) {
-        return Err(
-            "--toc is content on its own, for --before, --after, --append or --replace".into(),
-        );
+    for (given, option) in [(toc.is_some(), "--toc"), (include.is_some(), "--include")] {
+        let other = toc.is_some() && include.is_some();
+        if given && (!takes_content || !compose_args.is_empty() || !raw_content.is_empty() || other)
+        {
+            return Err(format!(
+                "{option} is content on its own, for --before, --after, --append or --replace"
+            ));
+        }
     }
-    if takes_content && compose_args.is_empty() && raw_content.is_empty() && toc.is_none() {
+    if let Some(spec) = &include {
+        crate::document::include::Spec::parse(spec)?;
+    }
+    if takes_content
+        && compose_args.is_empty()
+        && raw_content.is_empty()
+        && toc.is_none()
+        && include.is_none()
+    {
         return Err("this action needs content, such as --text or --list-item".into());
     }
     if !takes_content && !compose_args.is_empty() {
@@ -846,6 +889,7 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
         renumber,
         lang,
         toc,
+        include,
     })
 }
 
@@ -958,6 +1002,7 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
         takes_content,
         lang,
         toc,
+        include,
         ..
     } = step;
     let doc = loaded.doc();
@@ -1027,6 +1072,14 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
         }
         return Ok(Outcome::Splices(vec![toc_insert(
             &doc, &target, action, levels,
+        )?]));
+    }
+    if let Some(spec) = include {
+        if doc.format != DocFormat::Markdown || doc.plain || loaded.code {
+            return Err("--include works on markdown".into());
+        }
+        return Ok(Outcome::Splices(vec![include_insert(
+            loaded, &doc, &target, action, &spec,
         )?]));
     }
     if let Target::Block(index) = target {
