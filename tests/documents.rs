@@ -2376,3 +2376,25 @@ fn substitute_lists_each_matching_line_once() {
         "{refused}"
     );
 }
+
+#[test]
+fn an_odd_label_leaves_a_lettered_list_lettered() {
+    let dir = Scratch::new();
+    dir.write(
+        "m.txt",
+        "Steps:\n\n  a) first\n  b) second\n  (iv) odd one\n  c) third\n",
+    );
+    dir.ok(&[
+        "edit",
+        "m.txt",
+        "--at",
+        "item:second",
+        "--after",
+        "--list-item",
+        "inserted",
+    ]);
+    assert_eq!(
+        dir.read("m.txt"),
+        "Steps:\n\n  a) first\n  b) second\n  c) inserted\n  (iv) odd one\n  c) third\n"
+    );
+}

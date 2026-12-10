@@ -50,16 +50,18 @@ fn from_roman(text: &str) -> Option<usize> {
     (1..=3999).find(|&n| to_roman(n) == lower)
 }
 
-/// Whether a bare label reads as a roman numeral. "i", "v" and "x" alone
-/// are letters too: they count as roman only in a list that starts at "i".
+/// Whether a list's bare labels read as roman numerals. "i", "v" and "x"
+/// alone are letters too: they count as roman in a list that starts at "i",
+/// or one whose labels are all numerals and include a longer one such as
+/// "iv". One odd "(iv)" in a list of a), b), c) leaves it lettered.
 pub(crate) fn roman_list(labels: &[&str]) -> bool {
     let bare = |label: &&str| label.trim_matches(['(', ')', '.']).to_owned();
     let first = labels.first().map(bare).unwrap_or_default();
     first.eq_ignore_ascii_case("i")
-        || labels.iter().any(|label| {
-            let label = bare(label);
-            label.len() > 1 && from_roman(&label).is_some()
-        })
+        || (labels
+            .iter()
+            .all(|label| from_roman(&bare(label)).is_some())
+            && labels.iter().any(|label| bare(label).len() > 1))
 }
 
 impl LabelStyle {
@@ -143,5 +145,7 @@ mod tests {
         assert_eq!(style.render(4).as_deref(), Some("D."));
         assert!(roman_list(&["i)", "ii)"]));
         assert!(!roman_list(&["h)", "i)"]));
+        assert!(roman_list(&["(iv)", "(v)", "(vi)"]));
+        assert!(!roman_list(&["a)", "b)", "(iv)", "c)"]));
     }
 }
