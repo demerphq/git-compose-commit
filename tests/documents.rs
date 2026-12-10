@@ -2398,3 +2398,47 @@ fn an_odd_label_leaves_a_lettered_list_lettered() {
         "Steps:\n\n  a) first\n  b) second\n  c) inserted\n  (iv) odd one\n  c) third\n"
     );
 }
+
+#[test]
+fn an_insert_that_breaks_the_numbering_says_so() {
+    let dir = Scratch::new();
+    dir.write("a.md", "1. one\n2. two\n3. three\n");
+    let output = dir.run(&[
+        "edit",
+        "a.md",
+        "--at",
+        "item:two",
+        "--after",
+        "--list-item",
+        "ins",
+    ]);
+    assert!(output.status.success());
+    assert_eq!(dir.read("a.md"), "1. one\n2. two\n3. ins\n3. three\n");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("add --renumber"),
+        "{output:?}"
+    );
+    // Adding at the end keeps the numbers in turn, so nothing is said.
+    dir.write("a.md", "1. one\n2. two\n3. three\n");
+    let output = dir.run(&[
+        "edit",
+        "a.md",
+        "--at",
+        "item:three",
+        "--after",
+        "--list-item",
+        "four",
+    ]);
+    assert!(output.stderr.is_empty(), "{output:?}");
+    dir.write("b.md", "- a\n- b\n");
+    let output = dir.run(&[
+        "edit",
+        "b.md",
+        "--at",
+        "item:a",
+        "--after",
+        "--list-item",
+        "x",
+    ]);
+    assert!(output.stderr.is_empty(), "{output:?}");
+}

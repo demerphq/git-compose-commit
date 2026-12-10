@@ -863,6 +863,30 @@ fn run_edit_renumbered(
                 },
             )?))
         }
+        Outcome::Splices(splices) if !loaded.code && splices.iter().any(|s| !s.text.is_empty()) => {
+            // An item added or moved without --renumber leaves the numbers
+            // that follow it as they were, repeated or out of order; say
+            // so, since the file is otherwise as asked.
+            let out_of_turn = std::cell::Cell::new(false);
+            follow_up(loaded, splices.clone(), |edited, touched| {
+                let lists = lists_touching(edited, &around(touched));
+                let starts: Vec<Option<usize>> =
+                    lists.iter().map(|&list| list_start(edited, list)).collect();
+                if !marker_splices(edited, &lists, Markers::Renumber, Some(&starts))
+                    .unwrap_or_default()
+                    .is_empty()
+                {
+                    out_of_turn.set(true);
+                }
+                Ok(Vec::new())
+            })?;
+            if out_of_turn.get() {
+                eprintln!(
+                    "cli-compose-text: note: the list's numbers are no longer in turn; add --renumber to renumber it"
+                );
+            }
+            Ok(Outcome::Splices(splices))
+        }
         outcome => Ok(outcome),
     }
 }
