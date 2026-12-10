@@ -2922,16 +2922,30 @@ fn run_substitute(
                 wanted.unwrap_or(1)
             ),
         };
-        for range in found.iter().take(12) {
-            let line = whole_lines(&doc.src, range.start..range.start + 1);
+        // One entry per line, with how many matches it holds when more
+        // than one.
+        let mut lines: Vec<(usize, usize, usize)> = Vec::new();
+        for range in &found {
+            let number = doc.line_of(range.start);
+            match lines.last_mut() {
+                Some((last, _, count)) if *last == number => *count += 1,
+                _ => lines.push((number, range.start, 1)),
+            }
+        }
+        for &(number, start, count) in lines.iter().take(12) {
+            let line = whole_lines(&doc.src, start..start + 1);
+            let times = if count > 1 {
+                format!(" ({count} matches)")
+            } else {
+                String::new()
+            };
             message.push_str(&format!(
-                "\n  line {}: {}",
-                doc.line_of(range.start),
+                "\n  line {number}{times}: {}",
                 doc.src[line].trim()
             ));
         }
-        if found.len() > 12 {
-            message.push_str(&format!("\n  ... and {} more", found.len() - 12));
+        if lines.len() > 12 {
+            message.push_str(&format!("\n  ... and {} more lines", lines.len() - 12));
         }
         return Err(message);
     }

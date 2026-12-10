@@ -2364,3 +2364,15 @@ fn lines_zero_adds_to_the_start_or_an_empty_file() {
     let refused = dir.fails(&["edit", "e.md", "--lines", "1", "--before", "--line", "x"]);
     assert!(refused.contains("--lines 0 --after"), "{refused}");
 }
+
+#[test]
+fn substitute_lists_each_matching_line_once() {
+    let dir = Scratch::new();
+    dir.write("s.txt", "a x x\nb\nc x\n");
+    let refused = dir.fails(&["substitute", "s.txt", "--find", "x", "--with", "y"]);
+    assert!(
+        refused.contains("matches 3 times, not 1")
+            && refused.contains("\n  line 1 (2 matches): a x x\n  line 3: c x"),
+        "{refused}"
+    );
+}
