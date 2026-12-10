@@ -521,3 +521,32 @@ separate documentation.
 Later and only on demand: --between START END, and selectors for POD embedded in
 .pm files. Steps 1 and 2 cover the reported bullet and code priorities, step 3
 the top priority, and step 4 the actual podcheck failures.
+
+## Ideas from the 0.4.1 review
+
+A second model reviewed the editing commands in December 2026. Its bugs and
+documentation gaps are fixed; these are the feature ideas it raised, in its
+order, still open:
+
+1. A success summary on standard error, such as changed lines 12-15 and 2 items
+   renumbered, and --json for agents. --diff covers the dry run.
+2. --all for edit, so one selector can act on every block it matches, such as
+   ticking every item:TODO.
+3. Table columns: add, delete and reorder them, and sort rows. Also a repeatable
+   --cell, or a JSON row, for cells full of punctuation.
+4. Renaming a heading updates the links to it, here and in other files, and
+   check --fix rewrites stale anchors.
+5. More markdownlint-style checks, such as duplicate headings, unclosed fences,
+   runs of blank lines and inconsistent list markers, with --fix for the
+   mechanical ones. Trailing spaces need care, since two make a hard break.
+6. POD checks podchecker does: =over and =back balance, heading order and L<>
+   syntax.
+7. Moving or copying a section between files, and --insert-from FILE.
+8. Selecting a heading by its {#id}, as anchor:#id, so the selector survives a
+   title change.
+9. A wrap mode of one sentence per line.
+
+Two quirks found while fixing these are by design but surprise: rewrapping
+cannot refill an option's hanging description in plain text, since text set in
+aligned columns is left alone, and in plain text a line indented under a
+paragraph's first line rewraps as its continuation, as with fmt.
