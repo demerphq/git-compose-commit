@@ -46,8 +46,10 @@ Each command below runs as cli-compose-text followed by what is shown.
 
 - --at SELECTOR names a block by a path of KIND:TEXT steps, such as
   'heading:Release/item:Recheck'. KIND is heading, head1 to head6, list, item,
-  para or code (a code block or POD verbatim); TEXT matches the start of the
-  block's text, or else text inside it, and a number picks the Nth block.
+  para, code (a code block or POD verbatim), table or row (a markdown table's
+  body row). TEXT picks the block whose whole text it is, else one starting with
+  it, else one containing it; a number picks the Nth block, and "2024" in double
+  quotes is text.
 - A last step line:TEXT names one line by its text, and line:/RE/ by a regular
   expression, as in --at 'line:7.011' or 'item:Fix/line:wrapped'. A selector
   of one line step works on any file, source code included.

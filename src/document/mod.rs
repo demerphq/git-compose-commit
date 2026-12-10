@@ -279,17 +279,26 @@ impl Doc {
             .collect();
             let matches: Vec<usize> = match &step.spec {
                 Spec::Ordinal(n) => candidates.get(n - 1).copied().into_iter().collect(),
-                // Text matches from the start of a block; when nothing starts
-                // with it, fall back to blocks containing it, so "Block model"
-                // finds "3. Block model". Either way exactly one must match.
+                // A block whose whole text is the text wins; then text
+                // matches from the start of a block, so "Section 5" finds
+                // "Section 5" even beside "Section 50"; when nothing starts
+                // with it, blocks containing it, so "Block model" finds "3.
+                // Block model". Either way exactly one must match.
                 Spec::Prefix(prefix) => {
                     let prefix = normalize(prefix);
+                    let exact: Vec<usize> = candidates
+                        .iter()
+                        .copied()
+                        .filter(|&index| self.blocks[index].text == prefix)
+                        .collect();
                     let starting: Vec<usize> = candidates
                         .iter()
                         .copied()
                         .filter(|&index| self.blocks[index].text.starts_with(&prefix))
                         .collect();
-                    if starting.is_empty() {
+                    if !exact.is_empty() {
+                        exact
+                    } else if starting.is_empty() {
                         candidates
                             .iter()
                             .copied()
@@ -305,7 +314,7 @@ impl Doc {
                 [] => {
                     let mut message = format!("no {} matches '{}'", step.kind.name(), step.raw);
                     if candidates.is_empty() {
-                        message.push_str(&format!("; there are no {}s here", step.kind.name()));
+                        message.push_str(&format!("; there are no {} here", step.kind.plural()));
                     } else {
                         message.push_str("; candidates:");
                         for &index in candidates.iter().take(12) {
@@ -321,10 +330,10 @@ impl Doc {
                 }
                 many => {
                     let mut message = format!(
-                        "'{}' matches {} {}s; add text or a parent step to choose one:",
+                        "'{}' matches {} {}; add text or a parent step to choose one:",
                         step.raw,
                         many.len(),
-                        step.kind.name()
+                        step.kind.plural()
                     );
                     for &index in many.iter().take(12) {
                         message.push('\n');
@@ -499,6 +508,13 @@ impl StepKind {
         }
     }
 
+    fn plural(self) -> String {
+        match self {
+            StepKind::Code => "code blocks".to_owned(),
+            other => format!("{}s", other.name()),
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             StepKind::Heading(_) => "heading",
@@ -584,7 +600,15 @@ fn parse_selector(selector: &str) -> Result<Vec<Step>, String> {
             return Err(format!("selector step '{raw}' needs text or a number"));
         }
         // A line is found by its text alone; --lines takes line numbers.
-        let spec = if kind != StepKind::Line && spec.chars().all(|ch| ch.is_ascii_digit()) {
+        // Text in double quotes is text, so item:"2024" finds an item
+        // starting with 2024 rather than the 2024th item.
+        let quoted = spec
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .filter(|text| !text.is_empty());
+        let spec = if let Some(text) = quoted {
+            Spec::Prefix(text.to_owned())
+        } else if kind != StepKind::Line && spec.chars().all(|ch| ch.is_ascii_digit()) {
             let n = spec
                 .parse::<usize>()
                 .map_err(|_| format!("bad number in '{raw}'"))?;

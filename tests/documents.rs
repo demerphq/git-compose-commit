@@ -2227,3 +2227,29 @@ fn edits_on_a_large_file_stay_fast() {
     let took = started.elapsed();
     assert!(took.as_secs() < 20, "three commands took {took:?}");
 }
+
+#[test]
+fn selectors_prefer_an_exact_match() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.md",
+        "# Section 5\n\nfive\n\n# Section 50\n\nfifty\n\n- 2024 notes\n- second\n",
+    );
+    assert!(dir
+        .ok(&["edit", "a.md", "--at", "heading:Section 5", "--show"])
+        .contains("five"));
+    // Quoted text is text, not a position.
+    assert_eq!(
+        dir.ok(&["edit", "a.md", "--at", "item:\"2024\"", "--show"]),
+        "- 2024 notes\n"
+    );
+    assert_eq!(
+        dir.ok(&["edit", "a.md", "--at", "item:2", "--show"]),
+        "- second\n"
+    );
+    let refused = dir.fails(&["edit", "a.md", "--at", "code:x", "--show"]);
+    assert!(
+        refused.contains("there are no code blocks here"),
+        "{refused}"
+    );
+}

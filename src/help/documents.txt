@@ -76,13 +76,15 @@ SELECTORS
 
   KIND is heading, head1 to head6, list, item, para, code (a code block or POD
   verbatim paragraph), table, row or line. A table's text is its header row,
-  and a row's its cells; row:N counts a table's body rows. TEXT matches the
-  start of the block's text with whitespace collapsed; list markers and
-  checkboxes are ignored. When no block starts with TEXT, a block containing
-  it matches, so heading:Block model finds "3. Block model". A number instead
-  of text picks the Nth block of that kind, counting only the nearest ones, so
-  item:3 is the third top-level item. A last step of line:TEXT names the one
-  line starting with, or else containing, TEXT, as in --at 'line:7.011'
+  and a row's its cells; row:N counts a table's body rows. TEXT is compared
+  with whitespace collapsed and list markers and checkboxes ignored: a block
+  whose whole text is TEXT is chosen first, so heading:Section 5 is not
+  confused with Section 50; then a block starting with TEXT; then, when none
+  does, a block containing it, so heading:Block model finds "3. Block model". A
+  number instead of text picks the Nth block of that kind, counting only the
+  nearest ones, so item:3 is the third top-level item; put text that is all
+  digits in double quotes, as item:"2024". A last step of line:TEXT names the
+  one line starting with, or else containing, TEXT, as in --at 'line:7.011'
   --before, for the actions --lines takes; line:/RE/ names the one line a
   regular expression matches. A selector of one line step works on a file of
   any format. Every step must match exactly one block; otherwise the command

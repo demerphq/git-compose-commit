@@ -823,15 +823,18 @@ The common tasks, each run as `cli-compose-text` followed by what is shown:
 A selector names a block by a path of `KIND:TEXT` steps, each searched inside
 the block the previous step found. `KIND` is `heading`, `head1` to `head6`,
 `list`, `item`, `para`, `code` (a markdown code block or a POD verbatim
-paragraph) or `line`. `TEXT` matches the start of the block's text with
-whitespace collapsed and list markers and checkboxes ignored; when no block
-starts with it, a block containing it matches, so `heading:Block model` finds
-`3. Block model`. A number picks the Nth block of that kind instead. A last step
-of `line:TEXT` names the one line starting with, or else containing, `TEXT`,
-such as `line:7.011`, for the actions `--lines` takes; `line:/RE/` names the one
-line a regular expression matches. A selector of one line step works on a file
-of any format. Every step must match exactly one block; otherwise the command
-fails and lists the candidates with their line numbers.
+paragraph), `table`, `row` (a table's body row, by its cells) or `line`. `TEXT`
+is compared with whitespace collapsed and list markers and checkboxes ignored: a
+block whose whole text is `TEXT` is chosen first, so `heading:Section 5` is not
+confused with `Section 50`; then a block starting with it; then, when none does,
+a block containing it, so `heading:Block model` finds `3. Block model`. A number
+picks the Nth block of that kind instead; text that is all digits goes in double
+quotes, as `item:"2024"`. A last step of `line:TEXT` names the one line starting
+with, or else containing, `TEXT`, such as `line:7.011`, for the actions
+`--lines` takes; `line:/RE/` names the one line a regular expression matches. A
+selector of one line step works on a file of any format. Every step must match
+exactly one block; otherwise the command fails and lists the candidates with
+their line numbers.
 
 ```sh
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \
