@@ -961,9 +961,11 @@ enclosing `=over`. For markdown it also reports a table of contents out of step
 with the headings; a link to an `#anchor` that no heading, explicit `{#id}` or
 HTML `id` gives, in the file or in another markdown file it links to; a relative
 link to a file that does not exist; and a `[text][ref]` or `[ref][]` reference
-with no definition. Anchors follow GitHub's, compared without regard to case. A
-bare `[ref]` is too common in prose to report. A reference definition nothing
-uses, and a heading that skips a level, are notes, which do not fail the check.
+with no definition. Anchors follow GitHub's, which are lower case; a browser
+matches a fragment exactly, so a link that matches only when case is ignored,
+such as `#Install`, is a note. A bare `[ref]` is too common in prose to report.
+A reference definition nothing uses, a heading that skips a level, and such a
+case difference are notes, which do not fail the check.
 
 `reflow` rewraps paragraphs and list items. `--lines 10-20` and `--at SELECTOR`
 refill the paragraphs they select. `--all`, the default, rewraps only paragraphs

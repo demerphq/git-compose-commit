@@ -242,13 +242,14 @@ CHECK
   Report prose lines past the margin and exit with status 1 if there are any.
   Code, tables and HTML are skipped. A line that is one long word, and a
   heading, cannot be wrapped and is reported as a note only. For POD, verbatim
-  lines are checked with podcheck's rule: 78 columns including a base indent
-  of 4 and the indent of every enclosing =over. For markdown it also reports a
-  table of contents out of step with the headings, a link to an #anchor that
-  no heading, {#id} or HTML id gives, here or in another markdown file, a
-  relative link to a file that does not exist, and a [text][ref] or [ref][]
-  reference with no definition. A reference definition nothing uses, and a
-  heading that skips a level, are notes.
+  lines are checked with podcheck's rule: 78 columns including a base indent of
+  4 and the indent of every enclosing =over. For markdown it also reports a
+  table of contents out of step with the headings, a link to an #anchor that no
+  heading, {#id} or HTML id gives, here or in another markdown file, a relative
+  link to a file that does not exist, and a [text][ref] or [ref][] reference
+  with no definition. A reference definition nothing uses, a heading that skips
+  a level, and a link that matches an anchor only when case is ignored, are
+  notes, which do not fail the check.
 
 REFLOW
 

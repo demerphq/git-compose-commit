@@ -2343,11 +2343,7 @@ fn markdown_problems(doc: &Doc, path: &std::path::Path) -> Vec<String> {
         }
         if target.is_empty() {
             if let Some(fragment) = fragment {
-                if !own.contains(&fragment.to_lowercase()) {
-                    problems.push(format!(
-                        "{line}: #{fragment} matches no heading or id in this file"
-                    ));
-                }
+                problems.extend(anchor_problem(&own, &fragment, line, "this file"));
             }
             continue;
         }
@@ -2369,13 +2365,8 @@ fn markdown_problems(doc: &Doc, path: &std::path::Path) -> Vec<String> {
             let loaded = Loaded::read(&file.to_string_lossy(), None, true).ok()?;
             Some(anchor_set(&loaded.doc()))
         });
-        if anchors
-            .as_ref()
-            .is_some_and(|anchors| !anchors.contains(&fragment.to_lowercase()))
-        {
-            problems.push(format!(
-                "{line}: #{fragment} matches no heading or id in {target}"
-            ));
+        if let Some(anchors) = anchors {
+            problems.extend(anchor_problem(anchors, &fragment, line, target));
         }
     }
     let mut previous: Option<usize> = None;
@@ -2446,21 +2437,47 @@ fn headings(doc: &Doc) -> Vec<(usize, usize, String, String)> {
 /// Every anchor a link can reach in a markdown file: its headings', their
 /// explicit {#id}s, and the id and name attributes of its HTML, in lower
 /// case.
+/// What is wrong with a link to `#fragment` among `anchors`, if anything.
+/// Browsers match a fragment to an id exactly, so a link that differs from
+/// an anchor only in case is noted: it may work only where a page script
+/// forgives the case.
+fn anchor_problem(
+    anchors: &std::collections::HashSet<String>,
+    fragment: &str,
+    line: usize,
+    place: &str,
+) -> Option<String> {
+    if anchors.contains(fragment) {
+        return None;
+    }
+    let lower = fragment.to_lowercase();
+    match anchors.iter().find(|anchor| anchor.to_lowercase() == lower) {
+        Some(anchor) => Some(format!(
+            "{line}: note: #{fragment} differs in case from #{anchor} in {place}"
+        )),
+        None => Some(format!(
+            "{line}: #{fragment} matches no heading or id in {place}"
+        )),
+    }
+}
+
+/// The ids a link can reach in a document: its headings' anchors, HTML id
+/// and name attributes, and explicit {#id} heading ids, as written.
 fn anchor_set(doc: &Doc) -> std::collections::HashSet<String> {
     let mut found: std::collections::HashSet<String> = headings(doc)
         .into_iter()
-        .map(|(.., anchor)| anchor.to_lowercase())
+        .map(|(.., anchor)| anchor)
         .collect();
     let attribute =
         regex::Regex::new(r#"\b(?:id|name)\s*=\s*["']([^"']+)["']"#).expect("a valid pattern");
     for found_id in attribute.captures_iter(&doc.src) {
-        found.insert(found_id[1].to_lowercase());
+        found.insert(found_id[1].to_owned());
     }
     // An explicit heading id, as Jekyll and Pandoc read: ## Name {#id}.
     let explicit =
         regex::Regex::new(r"(?m)^#.*\{:?\s*#([^\s}]+)[^}]*\}\s*$").expect("a valid pattern");
     for found_id in explicit.captures_iter(&doc.src) {
-        found.insert(found_id[1].to_lowercase());
+        found.insert(found_id[1].to_owned());
     }
     found
 }

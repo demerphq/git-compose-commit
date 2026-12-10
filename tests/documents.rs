@@ -1953,6 +1953,17 @@ fn check_reports_broken_markdown_links() {
         "{checked:?}"
     );
     assert!(!checked.status.success());
+    // A link that differs from a heading only in case is noted, in this
+    // file and another; notes alone leave the check passing.
+    dir.write("c.md", "# Links\n\nSee [x](#Links) and [y](b.md#There).\n");
+    let checked = dir.run(&["check", "c.md"]);
+    assert_eq!(
+        String::from_utf8_lossy(&checked.stdout),
+        "c.md:3: note: #Links differs in case from #links in this file\n\
+         c.md:3: note: #There differs in case from #there in b.md\n",
+        "{checked:?}"
+    );
+    assert!(checked.status.success(), "{checked:?}");
 }
 
 /// The words a documented command is made of, read as a shell would read
