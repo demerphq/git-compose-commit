@@ -2453,3 +2453,35 @@ fn an_insert_that_breaks_the_numbering_says_so() {
     ]);
     assert!(output.stderr.is_empty(), "{output:?}");
 }
+
+#[test]
+fn each_command_has_its_own_help() {
+    let dir = Scratch::new();
+    let whole = dir.ok(&["edit", "--help"]);
+    for section in [
+        "COMMON TASKS\n",
+        "FORMATS\n",
+        "SELECTORS\n",
+        "EDIT\n",
+        "BATCH\n",
+        "OPTIONS\n",
+    ] {
+        assert!(whole.contains(section), "edit --help lacks {section}");
+    }
+    for (command, has, lacks) in [
+        ("substitute", "SUBSTITUTE\n", "\nEDIT\n"),
+        ("sub", "\nSUB\n", "\nBATCH\n"),
+        ("batch", "BATCH\n", "\nSUBSTITUTE\n"),
+        ("check", "CHECK\n", "\nREFLOW\n"),
+        ("reflow", "SELECTORS\n", "\nCHECK\n"),
+    ] {
+        let help = dir.ok(&[command, "--help"]);
+        assert!(help.contains(has), "{command} --help lacks {has}");
+        assert!(!help.contains(lacks), "{command} --help has {lacks}");
+        assert!(help.contains("OPTIONS\n") && help.contains("cli-compose-text edit --help"));
+        assert!(
+            help.len() < whole.len() / 2,
+            "{command} --help is most of the guide"
+        );
+    }
+}

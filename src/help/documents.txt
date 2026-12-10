@@ -11,20 +11,23 @@ Usage: cli-compose-text edit FILE (--at SELECTOR | --lines A-B) ACTION
                                [OPTIONS]
 
 These commands change only the lines they are asked to change; every other
-byte of the file is copied through unchanged. The format comes from the file
-extension: .md for markdown, .pod for POD, .pm, .pl and .t for POD embedded in
-Perl, and .txt or no extension at all, as with Changes or README, for plain
-text. --format markdown|pod|plain overrides it. Other files need --format only
-for block selectors, composed content and rewrapping, and source code rewraps
-its comments without it: line edits with --raw, deletes, moves to a line and
-substitute without --reflow work on any file. Plain text is read line by line:
-list markers count at any indent, with continuation lines under the item text,
-and rewrapping keeps a paragraph's first-line and continuation indents apart,
-as fmt does. Markers such as a) and (iv) count as items. Quoted mail is
-rewrapped inside its > prefixes, one depth at a time. Rules, boxed banners,
-tables, text set in columns, lines of code, a mail signature, and a header
-such as a Changes entry's version and date, with the entry indented under the
-date, are left alone. New text in it is written plain.
+byte of the file is copied through unchanged. A command that fails writes
+nothing, and a batch is all or nothing.
+
+New text comes in two kinds. Composed content uses git-compose-commit's
+message options, such as --text, --list-item, --checklist-item, --heading and
+--code, and is written in the file's format, marked and indented like its
+neighbours and wrapped to the margin. Raw content, from --raw or --raw-file,
+is written exactly as given.
+
+On success edit, check and reflow print nothing; substitute and sub print how
+many places changed in each file. Notes, such as a rebuilt table of contents
+or list numbers left out of turn, go to standard error. --diff or --stdout
+show the result instead of writing it. The exit status is 0 on success, 1 when
+check finds problems, and 2 when a command is refused or fails, which leaves
+the file as it was.
+
+See FORMATS for how a file's format is chosen and how plain text is read.
 
 COMMON TASKS
 
@@ -66,6 +69,26 @@ COMMON TASKS
   Rewrap a paragraph or comment after editing it, or every long line:
     reflow FILE --at 'line:words in it'      reflow FILE
 
+FORMATS
+
+  The format comes from the file extension: .md for markdown, .pod for POD,
+  .pm, .pl and .t for POD embedded in Perl, and .txt or no extension at all,
+  as with Changes or README, for plain text. --format markdown|pod|plain
+  overrides it. Other files need --format only for block selectors, composed
+  content and rewrapping, and source code rewraps its comments without it:
+  line edits with --raw, deletes, moves to a line and substitute without
+  --reflow work on any file.
+
+  Plain text is read line by line: list markers count at any indent, with
+  continuation lines under the item text, and rewrapping keeps a paragraph's
+  first-line and continuation indents apart, as fmt does. Markers such as a)
+  and (iv) count as items. Quoted mail is rewrapped inside its > prefixes, one
+  depth at a time. Rules, banners boxed in +, - and | characters, tables, text
+  set in aligned columns as in an option list, lines of code, a mail signature
+  after --, and a header such as a Changes entry's version and date, with the
+  entry indented under the date, are left alone. New text in it is written
+  plain.
+
 SELECTORS
 
   A selector is a path of KIND:TEXT steps separated by /. Each step searches
@@ -94,7 +117,9 @@ EDIT
 
   --show      Print the selected block; a heading includes its section
   --replace   Replace an item's text, keeping its marker, checkbox and nested
-              items; replace a heading's title, a paragraph or a list
+              items, or a heading's title, keeping its section; replace a
+              paragraph, list, code block, table row or table whole. Raw
+              content always replaces the whole block
   --subtree   With --replace: replace an item with its nested items, or a
               heading with its whole section
   --before    Insert content before the block, as a sibling
@@ -112,9 +137,12 @@ EDIT
               markdown code block, its language set by --code-lang LANG,
               or POD verbatim text, showing what its markup showed; a
               link is refused. para turns code into paragraphs wrapped to
-              fit, escaped to show as written. bullets and numbers turn a
-              list, or an item's list, into one in the file's style, or
-              another marker when the list beside it would run into it
+              fit, escaped to show as written. Neither undoes the other:
+              code keeps only the text shown, losing emphasis, inline code
+              and hard line breaks, and para joins lines into paragraphs.
+              bullets and numbers turn a list, or an item's list, into one
+              in the file's style, or another marker when the list beside
+              it would run into it
   --move-before WHERE, --move-after WHERE
               Move the block, with everything nested in it, or the lines
               next to WHERE: a line number, $ for the last line, or a
@@ -164,7 +192,9 @@ EDIT
               command that changes the file rebuilds the list and says so on
               standard error; check reports one edited by hand out of step with
               the headings, and reflow rebuilds it. A list between another
-              tool's markers, such as markdown-toc's, is left alone.
+              tool's markers, such as markdown-toc's, is left alone. To
+              remove one, delete its lines, markers included, with
+              --lines A-B --delete.
 
   Examples:
     cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done
@@ -220,12 +250,13 @@ SUB
 
 BATCH
 
-  Run several edit and substitute steps on one file and write it once.
-  Every step selects from the file as it was read, so line numbers and
-  selectors do not shift as earlier steps change it. If any step fails,
-  or two steps change the same text, nothing is written. Give --format,
-  --wrap-width, --stdout and --diff before the first step; steps take no
-  FILE and cannot --show.
+  Run several edit and substitute steps on one file and write it once. Steps
+  do not run one after another: every step selects from the file as it was
+  read, so line numbers and selectors do not shift as earlier steps change it,
+  and lines 3 and 4 are deleted with one step, --lines 3-4, not two steps of
+  --lines 3. If any step fails, or two steps change the same text, nothing is
+  written. Give --format, --wrap-width, --stdout and --diff before the first
+  step; steps take no FILE and cannot --show.
 
   --then          Separate steps given on the command line
   --script PATH   Read steps from PATH, or standard input for -, one per

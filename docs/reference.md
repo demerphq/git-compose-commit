@@ -791,10 +791,26 @@ line by line: a list marker counts at any indent, with its continuation lines
 under the item text, and rewrapping keeps a paragraph's first-line and
 continuation indents apart, as `fmt` does. Markers such as `a)` and `(iv)` count
 as items. Quoted mail is rewrapped inside its `>` prefixes, one depth at a time.
-Rules, boxed banners, tables, text set in columns, lines of code, a mail
-signature, and a header such as a `Changes` entry's version and date, with the
-entry indented under the date, are left alone. New text in it is written in the
-composer's plain style.
+Rules, banners boxed in `+`, `-` and `|` characters, tables, text set in aligned
+columns as in an option list, lines of code, a mail signature after `--`, and a
+header such as a `Changes` entry's version and date, with the entry indented
+under the date, are left alone. New text in it is written in the composer's
+plain style.
+
+New text comes in two kinds. Composed content uses the message options described
+above, such as `--text`, `--list-item`, `--checklist-item`, `--heading` and
+`--code`, and is written in the file's format, marked and indented like its
+neighbours and wrapped to the margin. Raw content, from `--raw` or `--raw-file`,
+is written exactly as given.
+
+A command that fails writes nothing, and a file is written through a temporary
+file renamed into place. On success `edit`, `check` and `reflow` print nothing,
+and `substitute` and `sub` print how many places changed in each file. Notes,
+such as a rebuilt table of contents or list numbers left out of turn, go to
+standard error; `--diff` and `--stdout` show the result instead of writing it.
+The exit status is 0 on success, 1 when `check` finds problems, and 2 when a
+command is refused or fails. `cli-compose-text edit --help` prints the whole
+guide, and each other command's `--help` prints its own part.
 
 The common tasks, each run as `cli-compose-text` followed by what is shown:
 
@@ -844,36 +860,43 @@ cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' \
 ```
 
 The replacement keeps the item's marker, indent and nested items and is wrapped
-to the file's margin. Other actions are `--show`, `--before`, `--after`,
-`--append` (nested items, list items, or text at the end of a section),
-`--delete` and `--reflow`. `--promote` and `--demote` raise or lower a heading
-one level along with every heading in its section. `--as KIND` changes a block's
-kind. `--as code` turns a paragraph into a fenced markdown code block, its
-language set by `--code-lang`, or POD verbatim text, showing what its markup
-showed; a link is refused, since code cannot hold one. `--as para` turns code
-back into paragraphs wrapped to fit, escaped so they show as written.
-`--as bullets` and `--as numbers` turn a list, or the list an item belongs to,
-into one in the bullet or number style the file uses elsewhere. Markdown runs
-two neighbouring lists together when they share a bullet character or number
-delimiter, so a list next to one in that style gets another, such as `1)` beside
-`1.`. With `--lines`, `--as` converts every block of that kind the lines touch.
-In a markdown table, `table:` selects the table by its header row and `row:` a
-body row by its cells or number. `--before`, `--after` and `--replace` on a row,
-and `--append` on a table, take `--table-row 'A,B,C'` or
-`--table-rows 'A,B;C,D'`, filling out a short row with empty cells, and
-`--delete` and the moves work on rows. Any edit that changes a table lines up
-its pipes, keeping each column's alignment. `--toc` is content of its own for
-`--before`, `--after`, `--append` or `--replace`: a markdown table of contents
-of the headings after it, levels 2 and 3 unless `--toc-levels A-B` says
-otherwise, written as a nested list of links between `<!-- toc 2-3 -->` and
-`<!-- /toc -->` markers. The markers record the levels, so every command that
-changes the file rebuilds the list, `check` reports one edited by hand out of
-step with the headings, and `reflow` rebuilds it. A command that rebuilds a list
-already in the file says so on standard error. Only markers with a level range
-are read, so a list between another tool's markers, such as markdown-toc's
-`<!-- toc -->`, is left to that tool. Anchors follow GitHub's, numbering
-repeated headings `-1`, `-2`. `--done` and `--todo` tick or clear a markdown
-item's checkbox without retyping its text:
+to the file's margin. `--replace` on a heading likewise replaces only its title
+and keeps its section; `--subtree` replaces an item with its nested items, or a
+heading with its section. A paragraph, list, code block, table or row is
+replaced whole, and raw content always replaces the whole block. Other actions
+are `--show`, `--before`, `--after`, `--append` (nested items, list items, or
+text at the end of a section), `--delete` and `--reflow`. `--promote` and
+`--demote` raise or lower a heading one level along with every heading in its
+section. `--as KIND` changes a block's kind. `--as code` turns a paragraph into
+a fenced markdown code block, its language set by `--code-lang`, or POD verbatim
+text, showing what its markup showed; a link is refused, since code cannot hold
+one. `--as para` turns code into paragraphs wrapped to fit, escaped so they show
+as written. Neither undoes the other: `--as code` keeps only the text the markup
+showed, so emphasis, inline code and hard line breaks are lost, and `--as para`
+joins a code block's lines into paragraphs. `--as bullets` and `--as numbers`
+turn a list, or the list an item belongs to, into one in the bullet or number
+style the file uses elsewhere. Markdown runs two neighbouring lists together
+when they share a bullet character or number delimiter, so a list next to one in
+that style gets another, such as `1)` beside `1.`. With `--lines`, `--as`
+converts every block of that kind the lines touch. In a markdown table, `table:`
+selects the table by its header row and `row:` a body row by its cells or
+number. `--before`, `--after` and `--replace` on a row, and `--append` on a
+table, take `--table-row 'A,B,C'` or `--table-rows 'A,B;C,D'`, filling out a
+short row with empty cells, and `--delete` and the moves work on rows. Any edit
+that changes a table lines up its pipes, keeping each column's alignment.
+`--toc` is content of its own for `--before`, `--after`, `--append` or
+`--replace`: a markdown table of contents of the headings after it, levels 2 and
+3 unless `--toc-levels A-B` says otherwise, written as a nested list of links
+between `<!-- toc 2-3 -->` and `<!-- /toc -->` markers. The markers record the
+levels, so every command that changes the file rebuilds the list, `check`
+reports one edited by hand out of step with the headings, and `reflow` rebuilds
+it. A command that rebuilds a list already in the file says so on standard
+error. Only markers with a level range are read, so a list between another
+tool's markers, such as markdown-toc's `<!-- toc -->`, is left to that tool. To
+remove a table of contents, delete its lines, markers included, with
+`--lines A-B --delete`. Anchors follow GitHub's, numbering repeated headings
+`-1`, `-2`. `--done` and `--todo` tick or clear a markdown item's checkbox
+without retyping its text:
 
 ```sh
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done
@@ -944,9 +967,11 @@ cli-compose-text sub --regex 'Foo::(\w+)' 'Qux::$1' lib t
 
 `batch FILE` runs several `edit` and `substitute` steps, separated by `--then`
 or read one per line from `--script PATH` with shell quoting, and writes the
-file once. Every step selects from the file as it was read, so line numbers and
-selectors do not shift as earlier steps change it. If any step fails, or two
-steps change the same text, nothing is written.
+file once. The steps do not run one after another: every step selects from the
+file as it was read, so line numbers and selectors do not shift as earlier steps
+change it. Deleting lines 3 and 4 is one step, `--lines 3-4`, not two steps of
+`--lines 3`, which `batch` refuses as two changes to one line. If any step
+fails, or two steps change the same text, nothing is written.
 
 ```sh
 cli-compose-text batch Changes edit --lines 14-15 --delete \

@@ -42,8 +42,44 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> 
     }
 }
 
-fn subcommand_help(_command: &str) -> String {
-    include_str!("../help/documents.txt").trim_end().to_owned()
+/// The help for one command: edit's is the whole guide, since its
+/// selectors and content options serve every command; the others get the
+/// opening, their own sections and the shared options, with a pointer to
+/// the rest.
+fn subcommand_help(command: &str) -> String {
+    let guide = include_str!("../help/documents.txt").trim_end();
+    let wanted: &[&str] = match command {
+        "substitute" => &["SUBSTITUTE"],
+        "sub" => &["SUB", "SUBSTITUTE"],
+        "batch" => &["BATCH"],
+        "check" => &["CHECK"],
+        "reflow" => &["REFLOW", "SELECTORS"],
+        _ => return guide.to_owned(),
+    };
+    let mut opening = String::new();
+    let mut sections: Vec<(&str, String)> = Vec::new();
+    for line in guide.lines() {
+        let title = !line.is_empty() && line.chars().all(|ch| ch.is_ascii_uppercase() || ch == ' ');
+        if title {
+            sections.push((line, String::new()));
+        }
+        let text = match sections.last_mut() {
+            Some((_, text)) => text,
+            None => &mut opening,
+        };
+        text.push_str(line);
+        text.push('\n');
+    }
+    let mut help = opening;
+    for name in wanted.iter().chain(&["OPTIONS"]) {
+        if let Some((_, text)) = sections.iter().find(|(title, _)| title == name) {
+            help.push_str(text);
+        }
+    }
+    help.push_str(&format!(
+        "\nThis is the part of the guide for {command}. Selectors, content options and\ncommon tasks are in the whole guide: cli-compose-text edit --help."
+    ));
+    help
 }
 
 fn known_extension(extension: &str) -> bool {

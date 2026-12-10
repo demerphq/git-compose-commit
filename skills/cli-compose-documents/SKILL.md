@@ -1,8 +1,8 @@
 ---
 name: cli-compose-documents
-description: Edit existing files from the command line instead of sed or perl -i - replace, insert, delete or move a block, line or line range; find and replace in one file or across git-tracked files; apply several edits atomically; rewrap prose and source comments; renumber lists, move heading levels, turn paragraphs into code blocks and bullets into numbers; add, delete and line up markdown table rows; keep a table of contents current; check line widths, broken links, anchors and references in plain, markdown or POD files.
+description: Use instead of sed, perl -i or hand edits to change an existing markdown, POD, plain-text or source file - edit a section, list item, paragraph or line; find and replace in one file or across git-tracked files; rewrap prose or comments after a change. It can also apply several edits atomically, renumber lists, move heading levels, turn paragraphs into code blocks and bullets into numbers; add, delete and line up markdown table rows; keep a table of contents current; check line widths, broken links, anchors and references in plain, markdown or POD files.
 metadata:
-  version: "13"
+  version: "14"
 ---
 
 # Edit existing files: prose, Changes, markdown, POD and source
@@ -12,7 +12,11 @@ one-off script or hand-wrapping text. It works on prose and source code alike,
 changes only what it is asked to, and keeps every other byte, the permissions,
 line endings and final newline. A target that is missing or matches more than
 once fails without writing and lists the candidates with line numbers, so use
---show or --diff first when unsure; --stdout prints the result instead.
+--show or --diff first when unsure; --stdout prints the result instead. Success
+is silent apart from substitute's counts and notes on stderr; the exit status is
+1 when check finds problems and 2 when a command is refused, and a refused
+command writes nothing. Each command's --help prints its part of the guide, and
+edit --help the whole guide.
 
 ## Common tasks
 
@@ -69,15 +73,18 @@ where WHERE is a line number, $ or a selector. There is no default action.
 Composed content, such as --text, --list-item or --checklist-item, takes the
 list marker and indent of its place, continuing a sequence such as b) to c), and
 is wrapped to the margin. Add --renumber to an edit that inserts or deletes
-items to number the rest of the list in turn. In a markdown table, select
-table:HEADER and row:CELLS or row:N; rows take --table-row 'A,B,C' with
+items to number the rest of the list in turn from where it started; without it,
+an edit that leaves numbers out of turn says so on stderr. In a markdown table,
+select table:HEADER and row:CELLS or row:N; rows take --table-row 'A,B,C' with
 --before, --after or --replace, or --append on the table, and every edit that
 changes a table lines up its pipes. --toc [--toc-levels 2-3], with --append on a
-heading or --before or --after, writes a table of contents between <!-- toc -->
-markers; every change to the file keeps it current, and reflow rebuilds one
-edited by hand. For code, or anything to be written exactly, give --raw TEXT
-once per line, or --raw-file PATH, with - for stdin; both work with --at and
---lines.
+heading or --before or --after, writes a table of contents between <!-- toc 2-3
+--> and <!-- /toc --> markers. Every command that changes the file, substitute,
+sub and batch included, rebuilds it and says so on stderr; reflow rebuilds one
+edited by hand, and a list between another tool's markers, such as
+markdown-toc's <!-- toc -->, is left alone. Delete one with --lines A-B
+--delete. For code, or anything to be written exactly, give --raw TEXT once per
+line, or --raw-file PATH, with - for stdin; both work with --at and --lines.
 
 ## Find and replace
 
@@ -127,11 +134,12 @@ comment and quoted lines past it, and for POD the verbatim lines podcheck
 rejects. For markdown it also reports links to anchors or files that do not
 exist, undefined `[text][ref]` references and a stale table of contents. Use
 reflow with --at or --lines to refill text after editing it by hand. reflow
-FILE, or --all, rewraps only paragraphs with a line past the margin and leaves
-the rest alone. reflow --renumber also numbers ordered lists in turn from each
-list's first item, 1, 2, 3 or a), b), c), in the whole file or the lists --lines
-or --at pick. reflow --tables lines up the pipes of every markdown table;
-without it only the tables --lines or --at reach are touched.
+FILE, or --all, rewraps only paragraphs with a line past the margin, rebuilds
+this tool's tables of contents and leaves the rest alone. reflow --renumber also
+numbers ordered lists in turn from each list's first item, 1, 2, 3 or a), b),
+c), in the whole file or the lists --lines or --at pick. reflow --tables lines
+up the pipes of every markdown table; without it only the tables --lines or --at
+reach are touched.
 
 ## Comments in source code
 
