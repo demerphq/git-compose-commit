@@ -2485,3 +2485,97 @@ fn each_command_has_its_own_help() {
         );
     }
 }
+
+#[test]
+fn crlf_files_keep_their_line_endings_through_every_pass() {
+    let dir = Scratch::new();
+    let lf = "# T\n\n<!-- toc 2-2 -->\n<!-- /toc -->\n\n## A\n\nRun make.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n1. one\n2. two\n";
+    dir.write("a.md", &lf.replace('\n', "\r\n"));
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "item:one",
+        "--after",
+        "--list-item",
+        "ins",
+        "--renumber",
+    ]);
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "row:1",
+        "--after",
+        "--table-row",
+        "long cell,x",
+    ]);
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "para:Run make",
+        "--as",
+        "code",
+        "--code-lang",
+        "sh",
+    ]);
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "heading:A",
+        "--after",
+        "--heading",
+        "2:B",
+    ]);
+    let out = dir.read("a.md");
+    assert!(
+        !out.replace("\r\n", "").contains('\n'),
+        "a bare LF crept in: {out:?}"
+    );
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "# T\n\n<!-- toc 2-2 -->\n\n- [A](#a)\n- [B](#b)\n\n<!-- /toc -->\n\n## A\n\n```sh\nRun make.\n```\n\n| a         | b   |\n|-----------|-----|\n| 1         | 2   |\n| long cell | x   |\n\n1. one\n2. ins\n3. two\n\n## B\n"
+    );
+}
+
+#[test]
+fn renumbering_tables_and_contents_follow_one_edit_together() {
+    // One write runs the edit, then --renumber, then table alignment, then
+    // the table of contents, each on the text the one before produced.
+    let dir = Scratch::new();
+    dir.write(
+        "a.md",
+        "# T\n\n<!-- toc 2-2 -->\n<!-- /toc -->\n\n## A\n\n1. one\n2. two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+    );
+    dir.ok(&[
+        "batch",
+        "a.md",
+        "edit",
+        "--at",
+        "item:one",
+        "--before",
+        "--list-item",
+        "zero",
+        "--renumber",
+        "--then",
+        "edit",
+        "--at",
+        "row:1",
+        "--replace",
+        "--table-row",
+        "wide cell,2",
+        "--then",
+        "edit",
+        "--at",
+        "heading:A",
+        "--replace",
+        "--text",
+        "Renamed",
+    ]);
+    assert_eq!(
+        dir.read("a.md"),
+        "# T\n\n<!-- toc 2-2 -->\n\n- [Renamed](#renamed)\n\n<!-- /toc -->\n\n## Renamed\n\n1. zero\n2. one\n3. two\n\n| a         | b   |\n|-----------|-----|\n| wide cell | 2   |\n"
+    );
+}
