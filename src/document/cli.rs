@@ -2145,7 +2145,7 @@ fn check(args: &[OsString]) -> Result<ExitCode, String> {
             check_doc(&doc, width)
         };
         if has_tables(&loaded) {
-            problems.extend(markdown_problems(&doc));
+            problems.extend(markdown_problems(&doc, &loaded.path));
         }
         if let (Some(style), Some(width)) = (loaded.comments, width) {
             for (line, columns) in comments::long_lines(&doc.src, style, loaded.perl, width) {
@@ -2179,9 +2179,14 @@ fn check(args: &[OsString]) -> Result<ExitCode, String> {
 }
 
 /// Report what in a markdown file has fallen out of step with the rest of
-/// it.
-fn markdown_problems(doc: &Doc) -> Vec<String> {
-    toc_splices(doc)
+/// it, or with the files it links to: a stale table of contents, a link to
+/// an anchor no heading or id gives, a reference with no definition, and a
+/// relative link to a missing file. Unused reference definitions and
+/// headings that skip a level are notes.
+fn markdown_problems(doc: &Doc, path: &std::path::Path) -> Vec<String> {
+    use pulldown_cmark::{Event, LinkType, Parser, Tag};
+    use std::cell::RefCell;
+    let mut problems: Vec<String> = toc_splices(doc)
         .iter()
         .map(|splice| {
             format!(
@@ -2189,7 +2194,207 @@ fn markdown_problems(doc: &Doc) -> Vec<String> {
                 doc.line_of(splice.range.start) - 1
             )
         })
+        .collect();
+    let label = |text: &str| normalize_label(text);
+    let broken = RefCell::new(Vec::new());
+    let callback = |link: pulldown_cmark::BrokenLink<'_>| {
+        if matches!(link.link_type, LinkType::Reference | LinkType::Collapsed) {
+            broken
+                .borrow_mut()
+                .push((link.span.start, link.reference.to_string()));
+        }
+        None
+    };
+    let mut parser =
+        Parser::new_with_broken_link_callback(&doc.src, markdown::options(), Some(callback))
+            .into_offset_iter();
+    let mut links: Vec<(usize, String)> = Vec::new();
+    let mut used = std::collections::HashSet::new();
+    for (event, range) in parser.by_ref() {
+        if let Event::Start(
+            Tag::Link {
+                link_type,
+                dest_url,
+                id,
+                ..
+            }
+            | Tag::Image {
+                link_type,
+                dest_url,
+                id,
+                ..
+            },
+        ) = event
+        {
+            if matches!(
+                link_type,
+                LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut
+            ) {
+                used.insert(label(&id));
+            }
+            links.push((range.start, dest_url.to_string()));
+        }
+    }
+    let definitions: Vec<(String, usize)> = parser
+        .reference_definitions()
+        .iter()
+        .map(|(name, definition)| (name.to_owned(), definition.span.start))
+        .collect();
+    drop(parser);
+    for (offset, reference) in broken.into_inner() {
+        problems.push(format!(
+            "{}: [{reference}] is not defined; add a [{reference}]: definition",
+            doc.line_of(offset)
+        ));
+    }
+    for (name, offset) in definitions {
+        if !used.contains(&label(&name)) {
+            problems.push(format!(
+                "{}: note: the reference [{name}] is never used",
+                doc.line_of(offset)
+            ));
+        }
+    }
+    let own = anchor_set(doc);
+    let dir = path.parent().unwrap_or(std::path::Path::new(""));
+    let mut others: std::collections::HashMap<PathBuf, Option<std::collections::HashSet<String>>> =
+        Default::default();
+    for (offset, dest) in links {
+        let line = doc.line_of(offset);
+        let (target, fragment) = match dest.split_once('#') {
+            Some((target, fragment)) => (target, Some(percent_decode(fragment))),
+            None => (dest.as_str(), None),
+        };
+        let target = target.split('?').next().unwrap_or("");
+        let external = target.contains("://")
+            || target.starts_with("mailto:")
+            || target.starts_with('/')
+            || target.starts_with("//");
+        if external {
+            continue;
+        }
+        if target.is_empty() {
+            if let Some(fragment) = fragment {
+                if !own.contains(&fragment.to_lowercase()) {
+                    problems.push(format!(
+                        "{line}: #{fragment} matches no heading or id in this file"
+                    ));
+                }
+            }
+            continue;
+        }
+        let file = dir.join(percent_decode(target));
+        if !file.exists() {
+            problems.push(format!("{line}: {target} does not exist"));
+            continue;
+        }
+        let Some(fragment) = fragment else {
+            continue;
+        };
+        let markdown_file = file
+            .extension()
+            .is_some_and(|ext| matches!(ext.to_str(), Some("md" | "markdown")));
+        if !markdown_file {
+            continue;
+        }
+        let anchors = others.entry(file.clone()).or_insert_with(|| {
+            let loaded = Loaded::read(&file.to_string_lossy(), None, true).ok()?;
+            Some(anchor_set(&loaded.doc()))
+        });
+        if anchors
+            .as_ref()
+            .is_some_and(|anchors| !anchors.contains(&fragment.to_lowercase()))
+        {
+            problems.push(format!(
+                "{line}: #{fragment} matches no heading or id in {target}"
+            ));
+        }
+    }
+    let mut previous: Option<usize> = None;
+    for (start, level, ..) in headings(doc) {
+        if let Some(before) = previous {
+            if level > before + 1 {
+                problems.push(format!(
+                    "{}: note: the heading skips from level {before} to {level}",
+                    doc.line_of(start)
+                ));
+            }
+        }
+        previous = Some(level);
+    }
+    problems
+}
+
+/// A link label as references match it: case and runs of whitespace
+/// ignored.
+fn normalize_label(text: &str) -> String {
+    super::normalize(text).to_lowercase()
+}
+
+/// Decode %XX escapes; anything else is kept as it is.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' && at + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[at + 1..at + 3]).unwrap_or("");
+            if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                out.push(byte);
+                at += 3;
+                continue;
+            }
+        }
+        out.push(bytes[at]);
+        at += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+/// The headings of a markdown file in order: where each starts, its
+/// level, its text as shown, and its anchor.
+fn headings(doc: &Doc) -> Vec<(usize, usize, String, String)> {
+    let mut found: Vec<(usize, usize, String)> = doc
+        .all_blocks()
+        .into_iter()
+        .filter_map(|index| match doc.blocks[index].kind {
+            Kind::Heading(level) => Some((
+                doc.blocks[index].own.start,
+                level,
+                markdown::inline_text(&doc.blocks[index].text),
+            )),
+            _ => None,
+        })
+        .collect();
+    found.sort_by_key(|heading| heading.0);
+    let anchors = toc::anchors(found.iter().map(|heading| heading.2.as_str()));
+    found
+        .into_iter()
+        .zip(anchors)
+        .map(|((start, level, text), anchor)| (start, level, text, anchor))
         .collect()
+}
+
+/// Every anchor a link can reach in a markdown file: its headings', their
+/// explicit {#id}s, and the id and name attributes of its HTML, in lower
+/// case.
+fn anchor_set(doc: &Doc) -> std::collections::HashSet<String> {
+    let mut found: std::collections::HashSet<String> = headings(doc)
+        .into_iter()
+        .map(|(.., anchor)| anchor.to_lowercase())
+        .collect();
+    let attribute =
+        regex::Regex::new(r#"\b(?:id|name)\s*=\s*["']([^"']+)["']"#).expect("a valid pattern");
+    for found_id in attribute.captures_iter(&doc.src) {
+        found.insert(found_id[1].to_lowercase());
+    }
+    // An explicit heading id, as Jekyll and Pandoc read: ## Name {#id}.
+    let explicit =
+        regex::Regex::new(r"(?m)^#.*\{:?\s*#([^\s}]+)[^}]*\}\s*$").expect("a valid pattern");
+    for found_id in explicit.captures_iter(&doc.src) {
+        found.insert(found_id[1].to_lowercase());
+    }
+    found
 }
 
 /// Report prose lines past the margin and, for POD, verbatim lines past
@@ -3415,20 +3620,7 @@ fn toc_splices(doc: &Doc) -> Vec<Splice> {
     if regions.is_empty() {
         return Vec::new();
     }
-    let mut headings: Vec<(usize, usize, String)> = doc
-        .all_blocks()
-        .into_iter()
-        .filter_map(|index| match doc.blocks[index].kind {
-            Kind::Heading(level) => Some((
-                doc.blocks[index].own.start,
-                level,
-                markdown::inline_text(&doc.blocks[index].text),
-            )),
-            _ => None,
-        })
-        .collect();
-    headings.sort_by_key(|heading| heading.0);
-    let anchors = toc::anchors(headings.iter().map(|heading| heading.2.as_str()));
+    let headings = headings(doc);
     let bullet = doc
         .all_blocks()
         .into_iter()
@@ -3443,11 +3635,8 @@ fn toc_splices(doc: &Doc) -> Vec<Splice> {
             let (low, high) = region.levels;
             let entries: Vec<(usize, String, String)> = headings
                 .iter()
-                .zip(&anchors)
-                .filter(|((start, level, _), _)| {
-                    *start >= region.end && (low..=high).contains(level)
-                })
-                .map(|((_, level, text), anchor)| (*level, text.clone(), anchor.clone()))
+                .filter(|(start, level, ..)| *start >= region.end && (low..=high).contains(level))
+                .map(|(_, level, text, anchor)| (*level, text.clone(), anchor.clone()))
                 .collect();
             let list = toc::list(&entries, bullet);
             let body = if list.is_empty() {

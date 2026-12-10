@@ -94,12 +94,14 @@ The margin is --wrap-width N, else .editorconfig max_line_length, else
 wrap_width from ~/.compose-commit.toml or 72, widened to the file's own margin
 when its prose is wrapped wider. cli-compose-text check FILE reports prose,
 comment and quoted lines past it, and for POD the verbatim lines podcheck
-rejects. Use reflow with --at or --lines to refill text after editing it by
-hand. reflow FILE, or --all, rewraps only paragraphs with a line past the margin
-and leaves the rest alone. reflow --renumber also numbers ordered lists in turn
-from each list's first item, 1, 2, 3 or a), b), c), in the whole file or the
-lists --lines or --at pick. reflow --tables lines up the pipes of every markdown
-table; without it only the tables --lines or --at reach are touched.
+rejects. For markdown it also reports links to anchors or files that do not
+exist, undefined [text][ref] references and a stale table of contents. Use
+reflow with --at or --lines to refill text after editing it by hand. reflow
+FILE, or --all, rewraps only paragraphs with a line past the margin and leaves
+the rest alone. reflow --renumber also numbers ordered lists in turn from each
+list's first item, 1, 2, 3 or a), b), c), in the whole file or the lists --lines
+or --at pick. reflow --tables lines up the pipes of every markdown table;
+without it only the tables --lines or --at reach are touched.
 
 ## Comments in source code
 

@@ -1898,3 +1898,26 @@ fn toc_is_inserted_and_kept_up_to_date() {
     ]);
     assert!(!refused.status.success());
 }
+
+#[test]
+fn check_reports_broken_markdown_links() {
+    let dir = Scratch::new();
+    dir.write("b.md", "# There\n");
+    dir.write(
+        "a.md",
+        "# Install\n\n### Deep {#custom}\n\n<a id=\"here\"></a>\n\nSee [a](#install), [b](#custom), [c](#here), [d](b.md#there),\n[e](https://example.com/x#y), [f][ok] and [g][] and [shortcut].\n\nBroken: [h](#nope), [i](b.md#gone), [j](c.md) and [k][undefined].\n\n[ok]: b.md\n[g]: b.md\n[spare]: b.md\n",
+    );
+    let checked = dir.run(&["check", "a.md"]);
+    let out = String::from_utf8_lossy(&checked.stdout);
+    assert_eq!(
+        out,
+        "a.md:3: note: the heading skips from level 1 to 3\n\
+         a.md:10: [undefined] is not defined; add a [undefined]: definition\n\
+         a.md:10: #nope matches no heading or id in this file\n\
+         a.md:10: #gone matches no heading or id in b.md\n\
+         a.md:10: c.md does not exist\n\
+         a.md:14: note: the reference [spare] is never used\n",
+        "{checked:?}"
+    );
+    assert!(!checked.status.success());
+}
