@@ -891,17 +891,19 @@ through: `7`, `10-20`, `30-$` for the rest of the file, or a list such as
 `1-3,9`; `substitute` and `reflow` take the same syntax. One range takes
 `--show`, `--replace`, `--before`, `--after`, `--delete`, `--reflow`, `--as` and
 the moves, and several take `--show`, `--delete`, `--reflow` and `--as`.
-Composed content is indented like the first line replaced, or the line it is
-placed beside, and wrapped to fit. Raw content is written exactly as given:
-`--raw TEXT` adds one line and may be repeated, and `--raw-file PATH` adds a
-file, or standard input for `-`. Raw content also works with `--at`, where
-`--replace` swaps the whole block. Line numbers go stale after an earlier edit,
-so `--expect TEXT` makes the command fail unless the selection contains `TEXT`.
-It works with `--at` too. `--move-before WHERE` and `--move-after WHERE` move
-the selected block, with everything nested in it, or the selected lines. `WHERE`
-is a line number, `$` for the last line, or a selector. A block placed beside a
-block is spaced like its neighbours, with no gap in a tight list, while lines
-move exactly as they are.
+`--lines 0 --after` adds text at the start of the file, before line 1, which is
+how to write the first line of an empty file. Composed content is indented like
+the first line replaced, or the line it is placed beside, and wrapped to fit.
+Raw content is written exactly as given: `--raw TEXT` adds one line and may be
+repeated, and `--raw-file PATH` adds a file, or standard input for `-`. Raw
+content also works with `--at`, where `--replace` swaps the whole block. Line
+numbers go stale after an earlier edit, so `--expect TEXT` makes the command
+fail unless the selection contains `TEXT`. It works with `--at` too.
+`--move-before WHERE` and `--move-after WHERE` move the selected block, with
+everything nested in it, or the selected lines. `WHERE` is a line number, `$`
+for the last line, or a selector. A block placed beside a block is spaced like
+its neighbours, with no gap in a tight list, while lines move exactly as they
+are.
 
 ```sh
 cli-compose-text edit Changes --lines 14-15 --expect 'configured archiver' \

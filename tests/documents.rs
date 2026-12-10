@@ -2341,3 +2341,26 @@ fn table_row_cells_take_escaped_commas() {
         "| Size  | Note |\n|-------|------|\n| 1     | one  |\n| 1,000 | a; b |\n| 2     | c    |\n"
     );
 }
+
+#[test]
+fn lines_zero_adds_to_the_start_or_an_empty_file() {
+    let dir = Scratch::new();
+    for name in ["e.md", "e.txt", "e.pod"] {
+        dir.write(name, "");
+        dir.ok(&["edit", name, "--lines", "0", "--after", "--line", "first"]);
+        assert_eq!(dir.read(name), "first\n", "{name}");
+    }
+    dir.write("e.md", "");
+    dir.ok(&[
+        "edit", "e.md", "--lines", "0", "--after", "--text", "Hello.",
+    ]);
+    assert_eq!(dir.read("e.md"), "Hello.\n");
+    dir.write("a.md", "two\n");
+    dir.ok(&["edit", "a.md", "--lines", "0", "--after", "--line", "one"]);
+    assert_eq!(dir.read("a.md"), "one\ntwo\n");
+    let refused = dir.fails(&["edit", "a.md", "--lines", "0", "--before", "--line", "x"]);
+    assert!(refused.contains("takes only --after"), "{refused}");
+    dir.write("e.md", "");
+    let refused = dir.fails(&["edit", "e.md", "--lines", "1", "--before", "--line", "x"]);
+    assert!(refused.contains("--lines 0 --after"), "{refused}");
+}

@@ -891,6 +891,17 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
             }
             Selected::Line(line) => Target::Lines(vec![line]),
         },
+        // Line 0 is the start of the file, before line 1, as in ed's 0a: the
+        // one place to add text to an empty file.
+        (None, Some(lines)) if lines.trim() == "0" => {
+            if action != Action::After {
+                return Err(
+                    "--lines 0 is the start of the file, before line 1, and takes only --after"
+                        .into(),
+                );
+            }
+            Target::Lines(std::iter::once(0..0).collect())
+        }
         (None, Some(lines)) => Target::Lines(line_ranges(&doc.src, lines)?),
         _ => unreachable!("one target was checked above"),
     };
@@ -1161,7 +1172,12 @@ fn line_ranges(src: &str, value: &str) -> Result<Vec<Range<usize>>, String> {
             (Ok(a), Ok(b)) if a >= 1 && a <= b => {
                 if b > count {
                     return Err(format!(
-                        "--lines {part} is past the end: the file has {count} lines"
+                        "--lines {part} is past the end: the file has {count} lines{}",
+                        if count == 0 {
+                            "; add the first with --lines 0 --after"
+                        } else {
+                            ""
+                        }
                     ));
                 }
                 pairs.push((a, b));
@@ -1228,6 +1244,7 @@ fn line_splices(
             range: span,
         }],
         Action::Before => vec![insert(span.start, rendered(span.start)?)],
+        Action::After if span.is_empty() => vec![insert(span.start, rendered(span.start)?)],
         Action::After => {
             let last = src[..span.end - 1].rfind('\n').map_or(0, |i| i + 1);
             vec![insert(span.end, rendered(last)?)]
