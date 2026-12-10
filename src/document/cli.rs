@@ -3007,14 +3007,17 @@ fn follow_up(
     };
     // A rewrap that reaches into a replacement, as one of a paragraph the
     // replacement wrote does, widens to take the whole replacement in, so
-    // both of its ends fall where the original has a place.
+    // both of its ends fall where the original has a place. One that only
+    // touches a replacement is taken in too: a renumbered marker just after
+    // an inserted item would otherwise map to the insertion point, and the
+    // two changes there would overwrite each other.
     let mut regions: Vec<(Range<usize>, Vec<Splice>)> = Vec::new();
     for splice in rewrapped {
         let mut region = splice.range.clone();
         loop {
             let before = region.clone();
             for range in &placed {
-                if range.start < region.end && region.start < range.end {
+                if range.start <= region.end && region.start <= range.end {
                     region = region.start.min(range.start)..region.end.max(range.end);
                 }
             }
