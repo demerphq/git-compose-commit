@@ -151,12 +151,13 @@ EDIT
   edit that changes a table lines up its pipes, and --reflow on a table
   does the same, keeping each column's alignment.
 
-  --toc [--toc-levels A-B]
-              Content: a markdown table of contents of the headings after it,
-              levels 2-3 unless given, as a nested list of links between
-              <!-- toc 2-3 --> and <!-- /toc --> markers. Every command that
-              changes the file rebuilds the list; check reports one edited
-              by hand out of step with the headings, and reflow rebuilds it.
+  --toc [--toc-levels A-B] Content: a markdown table of contents of the
+              headings after it, levels 2-3 unless given, as a nested list of
+              links between <!-- toc 2-3 --> and <!-- /toc --> markers. Every
+              command that changes the file rebuilds the list and says so on
+              standard error; check reports one edited by hand out of step with
+              the headings, and reflow rebuilds it. A list between another
+              tool's markers, such as markdown-toc's, is left alone.
 
   Examples:
     cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done

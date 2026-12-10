@@ -10,11 +10,12 @@
 //! ```
 //!
 //! The opening marker records the heading levels listed, so the list can
-//! be rebuilt without being told them again. `<!-- tocstop -->`, as
-//! markdown-toc writes it, also closes one, and `<!-- toc -->` alone
-//! lists levels 2 and 3.
+//! be rebuilt without being told them again. Only markers in this form are
+//! read: a list between other tools' markers, such as markdown-toc's
+//! `<!-- toc -->` and `<!-- tocstop -->`, belongs to that tool and is left
+//! alone.
 
-/// The levels listed when a marker names none: the sections under a
+/// The levels --toc lists unless told otherwise: the sections under a
 /// document's title and their subsections.
 pub(crate) const DEFAULT_LEVELS: (usize, usize) = (2, 3);
 
@@ -80,7 +81,7 @@ pub(crate) fn regions(src: &str) -> Vec<Region> {
         let Some(text) = comment(line) else {
             continue;
         };
-        if matches!(text, "/toc" | "tocstop") {
+        if text == "/toc" {
             if let Some((body, levels)) = open.take() {
                 found.push(Region {
                     body,
@@ -89,9 +90,10 @@ pub(crate) fn regions(src: &str) -> Vec<Region> {
                 });
             }
         } else if let Some(rest) = text.strip_prefix("toc") {
+            // A level range is what marks the list as this tool's.
             let rest = rest.trim();
             let levels = if rest.is_empty() {
-                Some(DEFAULT_LEVELS)
+                None
             } else {
                 parse_levels(rest)
             };
@@ -190,8 +192,8 @@ mod tests {
     }
 
     #[test]
-    fn regions_skip_code_and_read_levels() {
-        let src = "<!-- toc 1-2 -->\nx\n<!-- /toc -->\n```\n<!-- toc -->\n<!-- tocstop -->\n```\n<!-- toc -->\n<!-- tocstop -->\n";
+    fn regions_skip_code_and_other_tools_markers() {
+        let src = "<!-- toc 1-2 -->\nx\n<!-- /toc -->\n```\n<!-- toc 2-3 -->\n<!-- /toc -->\n```\n<!-- toc -->\n<!-- tocstop -->\n<!-- toc 2-3 -->\n<!-- /toc -->\n";
         let found = regions(src);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].levels, (1, 2));

@@ -861,8 +861,11 @@ that changes a table lines up its pipes, keeping each column's alignment.
 between `<!-- toc 2-3 -->` and `<!-- /toc -->` markers. The markers record the
 levels, so every command that changes the file rebuilds the list, `check`
 reports one edited by hand out of step with the headings, and `reflow` rebuilds
-it. Anchors follow GitHub's, numbering repeated headings `-1`, `-2`. `--done`
-and `--todo` tick or clear a markdown item's checkbox without retyping its text:
+it. A command that rebuilds a list already in the file says so on standard
+error. Only markers with a level range are read, so a list between another
+tool's markers, such as markdown-toc's `<!-- toc -->`, is left to that tool.
+Anchors follow GitHub's, numbering repeated headings `-1`, `-2`. `--done` and
+`--todo` tick or clear a markdown item's checkbox without retyping its text:
 
 ```sh
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done

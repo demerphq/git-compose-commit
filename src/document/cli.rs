@@ -422,11 +422,22 @@ impl Common {
     /// Write, print or diff the result of a set of splices.
     fn finish(&self, loaded: &Loaded, splices: &[Splice]) -> Result<(), String> {
         // A change to the headings would leave a table of contents behind,
-        // so every change brings each one up to date.
+        // so every change brings each one up to date, and says so when it
+        // rebuilds one that was already there.
         let refreshed;
         let splices = if !splices.is_empty() && has_tables(loaded) {
+            let existing = toc::regions(&loaded.src).len();
             refreshed = follow_up(loaded, splices.to_vec(), |edited, _| {
-                Ok(toc_splices(edited))
+                let rebuilt = toc_splices(edited);
+                if existing > 0 {
+                    for splice in &rebuilt {
+                        eprintln!(
+                            "cli-compose-text: rebuilt the table of contents at line {}",
+                            edited.line_of(splice.range.start) - 1
+                        );
+                    }
+                }
+                Ok(rebuilt)
             })?;
             &refreshed[..]
         } else {

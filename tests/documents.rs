@@ -1879,13 +1879,46 @@ fn toc_is_inserted_and_kept_up_to_date() {
     // Levels are kept in the marker.
     dir.write(
         "b.md",
-        "# A\n\n<!-- toc 1-1 -->\n<!-- tocstop -->\n\n# B\n\n## C\n",
+        "# A\n\n<!-- toc 1-1 -->\n<!-- /toc -->\n\n# B\n\n## C\n",
     );
     dir.ok(&["reflow", "b.md"]);
     assert_eq!(
         dir.read("b.md"),
-        "# A\n\n<!-- toc 1-1 -->\n\n- [B](#b)\n\n<!-- tocstop -->\n\n# B\n\n## C\n"
+        "# A\n\n<!-- toc 1-1 -->\n\n- [B](#b)\n\n<!-- /toc -->\n\n# B\n\n## C\n"
     );
+    // Another tool's list is left as it is, by edits and by reflow.
+    let foreign = "# T\n\n<!-- toc -->\n- [Hand](#t)\n<!-- tocstop -->\n\n## A\n\nText.\n";
+    dir.write("c.md", foreign);
+    dir.ok(&[
+        "edit",
+        "c.md",
+        "--at",
+        "para:Text",
+        "--replace",
+        "--text",
+        "Text.",
+    ]);
+    dir.ok(&["reflow", "c.md"]);
+    assert_eq!(dir.read("c.md"), foreign);
+    // An edit elsewhere that rebuilds a list says so.
+    dir.write(
+        "d.md",
+        "# T\n\n<!-- toc 2-2 -->\n<!-- /toc -->\n\n## A\n\nText.\n",
+    );
+    let output = dir.run(&[
+        "edit",
+        "d.md",
+        "--at",
+        "para:Text",
+        "--replace",
+        "--text",
+        "Other.",
+    ]);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("rebuilt the table of contents at line 3"),
+        "{output:?}"
+    );
+    assert!(dir.read("d.md").contains("- [A](#a)\n"));
     let refused = dir.run(&[
         "edit",
         "b.md",
