@@ -89,6 +89,15 @@ only needed for branching flowcharts.
 - Add a speech or thought bubble, complete with a talking animal. The cat
   cannot review the patch, sadly.
 - Forward Git options and pathspecs to `git commit`.
+- Edit existing files by heading, list item, paragraph, table row or line,
+  instead of sed or perl -i, changing nothing else: replace, insert, delete or
+  move a block, renumber a list, promote or demote a section, or turn a
+  paragraph into code and bullets into numbers.
+- Find and replace a phrase even where it wraps, in one file or every file git
+  tracks.
+- Keep markdown tidy: line up table pipes, keep a table of contents current, and
+  check for broken links, anchors and references.
+- Rewrap prose in plain text, markdown and POD, and the comments in source code.
 
 ## Using with coding agents
 
@@ -109,6 +118,8 @@ respect project conventions and do not authorize commits by themselves.
 ## Documentation
 
 - [Complete usage reference and examples](docs/reference.md)
+- [Common editing tasks](docs/reference.md#editing-existing-files), also at the
+  top of `cli-compose-text edit --help`
 - [Agent integration and skill export convention](docs/agents.md)
 - [Release preparation](docs/releasing.md)
 - `cli-compose-text --help` for its commands, and

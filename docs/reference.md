@@ -28,6 +28,32 @@ Keep cached values in sync after each successful write.
 Fixes: #123
 ```
 
+## Contents
+
+<!-- toc 2-2 -->
+
+- [Install](#install)
+- [Preview and commit](#preview-and-commit)
+- [User defaults](#user-defaults)
+- [Compose a message](#compose-a-message)
+- [Fields and callouts](#fields-and-callouts)
+- [Tables](#tables)
+- [ASCII bar charts](#ascii-bar-charts)
+- [Sparklines and progress](#sparklines-and-progress)
+- [ASCII flow charts](#ascii-flow-charts)
+- [Branching flowcharts](#branching-flowcharts)
+- [Lists](#lists)
+- [Numbered footers](#numbered-footers)
+- [Visual headings and badges](#visual-headings-and-badges)
+- [Speech and thought bubbles](#speech-and-thought-bubbles)
+- [Markdown and POD output](#markdown-and-pod-output)
+- [Editing existing files](#editing-existing-files)
+- [How this interacts with Git](#how-this-interacts-with-git)
+- [Option aliases](#option-aliases)
+- [Tests](#tests)
+
+<!-- /toc -->
+
 ## Install
 
 From the project directory, install the executable with Cargo:
@@ -747,7 +773,7 @@ messages get only the comment rule: no line starts with `#`, or with the
 prefix set by Git's `core.commentString` or `core.commentChar`, since Git may
 strip such a line from the message.
 
-## Editing markdown and POD files
+## Editing existing files
 
 `cli-compose-text edit`, `substitute`, `check` and `reflow` work on existing
 text, markdown and POD files. They change only the lines they select and copy
@@ -767,6 +793,32 @@ Rules, boxed banners, tables, text set in columns, lines of code, a mail
 signature, and a header such as a `Changes` entry's version and date, with the
 entry indented under the date, are left alone. New text in it is written in the
 composer's plain style.
+
+The common tasks, each run as `cli-compose-text` followed by what is shown:
+
+| To                                               | Run                                                                                          |
+|--------------------------------------------------|----------------------------------------------------------------------------------------------|
+| Look at a block or lines before changing them    | `edit FILE --at 'heading:Install' --show`, or `--lines 10-20 --show`                         |
+| Change a list item's text                        | `edit TODO.md --at 'heading:Release/item:Recheck' --replace --text 'Text'`                   |
+| Tick or clear a checkbox                         | `edit TODO.md --at 'item:Recheck' --done`, or `--todo`                                       |
+| Add an item, paragraph or section beside another | `edit TODO.md --at 'item:Recheck' --after --list-item 'Upload'`                              |
+| Delete a block with everything in it             | `edit FILE --at 'heading:Old' --delete`                                                      |
+| Move a block                                     | `edit FILE --at 'item:Tag' --move-before 'item:Recheck'`                                     |
+| Replace exact lines, failing if they moved       | `edit FILE --lines 7 --expect 'make test' --replace --raw 'New line.'`                       |
+| Replace a phrase, wrapped or not, and rewrap     | `substitute FILE --find 'old phrase' --with 'new phrase' --reflow`                           |
+| Rename something in every tracked file           | `sub OldName NewName`, after a look with `--diff`                                            |
+| Make several changes as one, all or nothing      | `batch FILE edit --at 'item:Tag' --done --then substitute --find A --with B`                 |
+| Move a section up or down a heading level        | `edit FILE --at 'heading:Options' --promote`, or `--demote`                                  |
+| Number a list in turn after inserts or deletes   | `reflow FILE --renumber`, or `--renumber` on the edit                                        |
+| Turn bullets into numbers or back                | `edit FILE --at 'list:First item' --as numbers`, or `--as bullets`                           |
+| Turn a paragraph into code or back               | `edit README.md --at 'para:Run make' --as code --code-lang sh`; `--at 'code:make' --as para` |
+| Add a markdown table row                         | `edit README.md --at 'table:Option/row:--all' --after --table-row 'a,b,c'`                   |
+| Delete or move a table row                       | `edit README.md --at 'table:Option/row:--old' --delete`                                      |
+| Line up a table's pipes                          | `edit README.md --at 'table:Option' --reflow`, or `reflow README.md --tables`                |
+| Add a table of contents that stays current       | `edit README.md --at 'heading:Contents' --append --toc`                                      |
+| Check widths, links, anchors and references      | `check README.md docs/*.md`                                                                  |
+| Refill a paragraph or comment after editing it   | `reflow FILE --at 'line:words in it'`, or `--lines N`                                        |
+| Rewrap every line past the margin                | `reflow FILE`                                                                                |
 
 A selector names a block by a path of `KIND:TEXT` steps, each searched inside
 the block the previous step found. `KIND` is `heading`, `head1` to `head6`,

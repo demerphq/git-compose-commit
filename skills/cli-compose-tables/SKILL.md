@@ -1,8 +1,8 @@
 ---
 name: cli-compose-tables
-description: Use compact tables when comparing structured values in composed text.
+description: Use compact tables when comparing structured values in composed text. To add, delete or line up rows of a table already in a markdown file, use cli-compose-documents.
 metadata:
-  version: "1"
+  version: "2"
 ---
 
 # Tables

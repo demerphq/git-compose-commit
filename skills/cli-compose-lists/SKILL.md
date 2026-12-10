@@ -1,8 +1,8 @@
 ---
 name: cli-compose-lists
-description: Compose numbered, bulleted, nested, and checklist items in text.
+description: Compose numbered, bulleted, nested, and checklist items in text. To change, tick, renumber or restyle a list already in a file, use cli-compose-documents.
 metadata:
-  version: "2"
+  version: "3"
 ---
 
 # Lists

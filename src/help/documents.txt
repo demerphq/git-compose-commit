@@ -26,6 +26,46 @@ tables, text set in columns, lines of code, a mail signature, and a header
 such as a Changes entry's version and date, with the entry indented under the
 date, are left alone. New text in it is written plain.
 
+COMMON TASKS
+
+  Each line below is a cli-compose-text command; FILE is the file to change.
+
+  Look before changing anything:
+    edit FILE --at 'heading:Install' --show      edit FILE --lines 10-20 --show
+  Change a list item's text, or tick its checkbox:
+    edit TODO.md --at 'heading:Release/item:Recheck' --replace --text 'Text'
+    edit TODO.md --at 'item:Recheck' --done
+  Add, delete or move a block:
+    edit TODO.md --at 'item:Recheck' --after --list-item 'Upload the archives'
+    edit FILE --at 'heading:Old' --delete
+    edit FILE --at 'item:Tag' --move-before 'item:Recheck'
+  Replace exact lines, failing if they have moved:
+    edit FILE --lines 7 --expect 'make test' --replace --raw 'New line.'
+  Replace a phrase, even one wrapped across lines, and rewrap after:
+    substitute FILE --find 'old phrase' --with 'new phrase' --reflow
+  Rename something in every file git tracks:
+    sub OldName NewName
+  Make several changes as one, all or nothing:
+    batch FILE edit --at 'item:Tag' --done --then substitute --find A --with B
+  Move a section up or down a heading level, with its subsections:
+    edit FILE --at 'heading:Options' --promote
+  Number a list in turn, or turn bullets into numbers and back:
+    reflow FILE --renumber
+    edit FILE --at 'list:First item' --as numbers
+  Turn a paragraph into a code block, or code back into a paragraph:
+    edit README.md --at 'para:Run make' --as code --code-lang sh
+    edit README.md --at 'code:make test' --as para
+  Add, delete or move a markdown table row; line up a table's pipes:
+    edit README.md --at 'table:Option/row:--all' --after --table-row 'a,b,c'
+    edit README.md --at 'table:Option/row:--old' --delete
+    edit README.md --at 'table:Option' --reflow
+  Add a markdown table of contents, kept up to date from then on:
+    edit README.md --at 'heading:Contents' --append --toc
+  Check line widths, links, anchors, references and the table of contents:
+    check README.md docs/*.md
+  Rewrap a paragraph or comment after editing it, or every long line:
+    reflow FILE --at 'line:words in it'      reflow FILE
+
 SELECTORS
 
   A selector is a path of KIND:TEXT steps separated by /. Each step searches

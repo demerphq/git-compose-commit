@@ -1,8 +1,8 @@
 ---
 name: cli-compose-documents
-description: Edit existing files from the command line instead of sed or perl -i - replace, insert, delete or move a block, line or line range; find and replace literally or by regex in one file or across git-tracked files; apply several edits atomically; check widths or rewrap prose in plain, markdown or POD files and comments in source code.
+description: Edit existing files from the command line instead of sed or perl -i - replace, insert, delete or move a block, line or line range; find and replace in one file or across git-tracked files; apply several edits atomically; rewrap prose and source comments; renumber lists, move heading levels, turn paragraphs into code blocks and bullets into numbers; add, delete and line up markdown table rows; keep a table of contents current; check line widths, broken links, anchors and references in plain, markdown or POD files.
 metadata:
-  version: "12"
+  version: "13"
 ---
 
 # Edit existing files: prose, Changes, markdown, POD and source
@@ -13,6 +13,34 @@ changes only what it is asked to, and keeps every other byte, the permissions,
 line endings and final newline. A target that is missing or matches more than
 once fails without writing and lists the candidates with line numbers, so use
 --show or --diff first when unsure; --stdout prints the result instead.
+
+## Common tasks
+
+Each command below runs as cli-compose-text followed by what is shown.
+
+| To                                               | Run                                                                                          |
+|--------------------------------------------------|----------------------------------------------------------------------------------------------|
+| Look at a block or lines before changing them    | `edit FILE --at 'heading:Install' --show`, or `--lines 10-20 --show`                         |
+| Change a list item's text                        | `edit TODO.md --at 'heading:Release/item:Recheck' --replace --text 'Text'`                   |
+| Tick or clear a checkbox                         | `edit TODO.md --at 'item:Recheck' --done`, or `--todo`                                       |
+| Add an item, paragraph or section beside another | `edit TODO.md --at 'item:Recheck' --after --list-item 'Upload'`                              |
+| Delete a block with everything in it             | `edit FILE --at 'heading:Old' --delete`                                                      |
+| Move a block                                     | `edit FILE --at 'item:Tag' --move-before 'item:Recheck'`                                     |
+| Replace exact lines, failing if they moved       | `edit FILE --lines 7 --expect 'make test' --replace --raw 'New line.'`                       |
+| Replace a phrase, wrapped or not, and rewrap     | `substitute FILE --find 'old phrase' --with 'new phrase' --reflow`                           |
+| Rename something in every tracked file           | `sub OldName NewName`, after a look with `--diff`                                            |
+| Make several changes as one, all or nothing      | `batch FILE edit --at 'item:Tag' --done --then substitute --find A --with B`                 |
+| Move a section up or down a heading level        | `edit FILE --at 'heading:Options' --promote`, or `--demote`                                  |
+| Number a list in turn after inserts or deletes   | `reflow FILE --renumber`, or `--renumber` on the edit                                        |
+| Turn bullets into numbers or back                | `edit FILE --at 'list:First item' --as numbers`, or `--as bullets`                           |
+| Turn a paragraph into code or back               | `edit README.md --at 'para:Run make' --as code --code-lang sh`; `--at 'code:make' --as para` |
+| Add a markdown table row                         | `edit README.md --at 'table:Option/row:--all' --after --table-row 'a,b,c'`                   |
+| Delete or move a table row                       | `edit README.md --at 'table:Option/row:--old' --delete`                                      |
+| Line up a table's pipes                          | `edit README.md --at 'table:Option' --reflow`, or `reflow README.md --tables`                |
+| Add a table of contents that stays current       | `edit README.md --at 'heading:Contents' --append --toc`                                      |
+| Check widths, links, anchors and references      | `check README.md docs/*.md`                                                                  |
+| Refill a paragraph or comment after editing it   | `reflow FILE --at 'line:words in it'`, or `--lines N`                                        |
+| Rewrap every line past the margin                | `reflow FILE`                                                                                |
 
 ## Choose the target
 
@@ -95,7 +123,7 @@ wrap_width from ~/.compose-commit.toml or 72, widened to the file's own margin
 when its prose is wrapped wider. cli-compose-text check FILE reports prose,
 comment and quoted lines past it, and for POD the verbatim lines podcheck
 rejects. For markdown it also reports links to anchors or files that do not
-exist, undefined [text][ref] references and a stale table of contents. Use
+exist, undefined `[text][ref]` references and a stale table of contents. Use
 reflow with --at or --lines to refill text after editing it by hand. reflow
 FILE, or --all, rewraps only paragraphs with a line past the margin and leaves
 the rest alone. reflow --renumber also numbers ordered lists in turn from each

@@ -297,8 +297,8 @@ links and code spans, but CommonMark allows a newline inside link text and
 treats one inside a code span as a space. The real hazard is a wrapped line that
 begins with a character carrying block meaning.
 
-- [x] Treat `[text](url)`, `code`, C<...>, L<...> and similar inline constructs as
-  unbreakable words. This costs little and avoids renderers that differ from
+- [x] Treat `[text](url)`, `code`, C<...>, L<...> and similar inline constructs
+  as unbreakable words. This costs little and avoids renderers that differ from
   CommonMark.
 - [x] Markdown: never start a continuation line with #, -, +, *, >, |, = or a
   number followed by . or ); it would become a heading, list item, quote, table
