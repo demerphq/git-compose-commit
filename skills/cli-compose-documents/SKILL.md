@@ -39,9 +39,12 @@ where WHERE is a line number, $ or a selector. There is no default action.
 Composed content, such as --text, --list-item or --checklist-item, takes the
 list marker and indent of its place, continuing a sequence such as b) to c), and
 is wrapped to the margin. Add --renumber to an edit that inserts or deletes
-items to number the rest of the list in turn. For code, or anything to be
-written exactly, give --raw TEXT once per line, or --raw-file PATH, with - for
-stdin; both work with --at and --lines.
+items to number the rest of the list in turn. In a markdown table, select
+table:HEADER and row:CELLS or row:N; rows take --table-row 'A,B,C' with
+--before, --after or --replace, or --append on the table, and every edit that
+changes a table lines up its pipes. For code, or anything to be written exactly,
+give --raw TEXT once per line, or --raw-file PATH, with - for stdin; both work
+with --at and --lines.
 
 ## Find and replace
 
@@ -92,7 +95,8 @@ rejects. Use reflow with --at or --lines to refill text after editing it by
 hand. reflow FILE, or --all, rewraps only paragraphs with a line past the margin
 and leaves the rest alone. reflow --renumber also numbers ordered lists in turn
 from each list's first item, 1, 2, 3 or a), b), c), in the whole file or the
-lists --lines or --at pick.
+lists --lines or --at pick. reflow --tables lines up the pipes of every markdown
+table; without it only the tables --lines or --at reach are touched.
 
 ## Comments in source code
 

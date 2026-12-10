@@ -1,7 +1,7 @@
 //! Markdown block model from pulldown-cmark source offsets.
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
-use super::{normalize, whole_lines, Block, ItemInfo, Kind, Marker};
+use super::{normalize, tables, whole_lines, Block, ItemInfo, Kind, Marker};
 
 pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES
@@ -75,9 +75,33 @@ pub(crate) fn parse(src: &str) -> (Vec<Block>, Vec<usize>) {
                         let mut block = Block::new(Kind::Other, lines.clone());
                         if let Tag::CodeBlock(kind) = &tag {
                             block.code = true;
-                            block.text = normalize(code_body(&src[lines], kind));
+                            block.text = normalize(code_body(&src[lines.clone()], kind));
                         }
-                        attach(&mut blocks, &mut flat, &stack, block);
+                        let table = matches!(tag, Tag::Table(_));
+                        if table {
+                            block.kind = Kind::Table;
+                            let head = src[lines.clone()].lines().next().unwrap_or("");
+                            block.text = normalize(&tables::cells(head).join(" | "));
+                        }
+                        let index = attach(&mut blocks, &mut flat, &stack, block);
+                        if table {
+                            // Each line after the header and delimiter is a row.
+                            let mut offset = lines.start;
+                            for (position, line) in
+                                src[lines.clone()].split_inclusive('\n').enumerate()
+                            {
+                                let start = offset;
+                                offset += line.len();
+                                if position < 2 {
+                                    continue;
+                                }
+                                let mut row = Block::new(Kind::Row, start..offset);
+                                row.text = normalize(&tables::cells(line).join(" | "));
+                                blocks.push(row);
+                                let row = blocks.len() - 1;
+                                blocks[index].children.push(row);
+                            }
+                        }
                     }
                     Some(Kind::Item) if item_info(src, range.start).is_none() => {
                         opaque_depth = 1;

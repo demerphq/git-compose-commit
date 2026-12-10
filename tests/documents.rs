@@ -1755,3 +1755,82 @@ fn renumber_keeps_a_checkbox() {
     dir.ok(&["reflow", "a.md", "--renumber"]);
     assert_eq!(dir.read("a.md"), "1. [ ] one\n2. [x] two\n");
 }
+
+#[test]
+fn table_rows_are_edited_and_lined_up() {
+    let dir = Scratch::new();
+    let table = "# T\n\n| Option | Meaning | Default |\n|:--|--|--:|\n| --width | wrap width | 72 |\n| --all | every match | off |\n";
+    dir.write("a.md", table);
+    // A whole-file reflow leaves tables alone; --tables lines them up.
+    dir.ok(&["reflow", "a.md"]);
+    assert_eq!(dir.read("a.md"), table);
+    dir.ok(&["reflow", "a.md", "--tables"]);
+    let aligned = "# T\n\n| Option  | Meaning     | Default |\n|:--------|-------------|--------:|\n| --width | wrap width  |      72 |\n| --all   | every match |     off |\n";
+    assert_eq!(dir.read("a.md"), aligned);
+    // New rows take the table's columns; a short row is filled out.
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "row:--width",
+        "--after",
+        "--table-row",
+        "--long-option,x|y",
+    ]);
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "table:Option",
+        "--append",
+        "--table-rows",
+        "a,b,c;d",
+    ]);
+    assert_eq!(
+        dir.read("a.md"),
+        "# T\n\n| Option        | Meaning     | Default |\n|:--------------|-------------|--------:|\n| --width       | wrap width  |      72 |\n| --long-option | x\\|y        |         |\n| --all         | every match |     off |\n| a             | b           |       c |\n| d             |             |         |\n"
+    );
+    dir.ok(&["edit", "a.md", "--at", "row:--long", "--delete"]);
+    dir.ok(&["edit", "a.md", "--at", "row:a", "--delete"]);
+    dir.ok(&["edit", "a.md", "--at", "row:d", "--delete"]);
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "row:--all",
+        "--move-before",
+        "row:--width",
+    ]);
+    assert_eq!(
+        dir.read("a.md"),
+        "# T\n\n| Option  | Meaning     | Default |\n|:--------|-------------|--------:|\n| --all   | every match |     off |\n| --width | wrap width  |      72 |\n"
+    );
+    let refused = dir.run(&[
+        "edit",
+        "a.md",
+        "--at",
+        "row:--all",
+        "--after",
+        "--table-row",
+        "a,b,c,d",
+    ]);
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("4 cells, but the table has 3"),
+        "{refused:?}"
+    );
+    // A table inside a list keeps its indent.
+    dir.write("b.md", "- item\n\n  |a|b|\n  |-|-|\n  |1|2|\n");
+    dir.ok(&[
+        "edit",
+        "b.md",
+        "--at",
+        "table:a/row:1",
+        "--replace",
+        "--table-row",
+        "x,y",
+    ]);
+    assert_eq!(
+        dir.read("b.md"),
+        "- item\n\n  | a   | b   |\n  |-----|-----|\n  | x   | y   |\n"
+    );
+}

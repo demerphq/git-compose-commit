@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use super::tables;
 use super::{
     apply, comments, editorconfig, labels, markdown, names_a_line_only, unified_diff, whole_lines,
     Doc, DocFormat, Kind, Marker, Selected, Splice,
@@ -745,6 +746,40 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
 }
 
 fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome, String> {
+    match run_edit_renumbered(step, common, loaded)? {
+        // A table the edit changed is lined up again.
+        Outcome::Splices(splices) if !splices.is_empty() && has_tables(loaded) => Ok(
+            Outcome::Splices(follow_up(loaded, splices, |edited, touched| {
+                Ok(table_aligns(
+                    edited,
+                    &tables_touching(edited, &around(touched)),
+                ))
+            })?),
+        ),
+        outcome => Ok(outcome),
+    }
+}
+
+/// Could the file hold a markdown table?
+fn has_tables(loaded: &Loaded) -> bool {
+    let doc = loaded.doc();
+    doc.format == DocFormat::Markdown && !doc.plain && !loaded.code
+}
+
+/// Lines with the line on either side: a deleted item or row leaves no
+/// line of its own.
+fn around(touched: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    touched
+        .iter()
+        .map(|&(a, b)| (a.saturating_sub(1).max(1), b + 1))
+        .collect()
+}
+
+fn run_edit_renumbered(
+    step: EditStep,
+    common: &Common,
+    loaded: &Loaded,
+) -> Result<Outcome, String> {
     let renumber = step.renumber;
     match run_edit_step(step, common, loaded)? {
         Outcome::Splices(splices) if renumber => {
@@ -755,13 +790,10 @@ fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome,
                 loaded,
                 splices,
                 |edited, touched| {
-                    // A deleted item leaves no line of its own: take in the
-                    // lines on either side of each change.
-                    let around: Vec<(usize, usize)> = touched
-                        .iter()
-                        .map(|&(a, b)| (a.saturating_sub(1).max(1), b + 1))
-                        .collect();
-                    Ok(renumber_splices(edited, &lists_touching(edited, &around)))
+                    Ok(renumber_splices(
+                        edited,
+                        &lists_touching(edited, &around(touched)),
+                    ))
                 },
             )?))
         }
@@ -833,6 +865,25 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
             action == Action::MoveBefore,
         )?));
     }
+    if let Target::Block(index) = target {
+        let kind = doc.blocks[index].kind;
+        let rows = matches!(
+            (kind, action),
+            (Kind::Row, Action::Before | Action::After | Action::Replace)
+                | (Kind::Table, Action::Append)
+        );
+        if rows && raw.is_empty() {
+            return Ok(Outcome::Splices(vec![row_splice(
+                &doc,
+                index,
+                action,
+                &compose_args,
+            )?]));
+        }
+        if kind == Kind::Row && action == Action::Append {
+            return Err("a row holds nothing nested; use --after to add a row".into());
+        }
+    }
     let width = resolve_width(common.width, loaded)?;
     let parsed = if takes_content && raw.is_empty() {
         loaded.require_structure()?;
@@ -868,12 +919,10 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
             .iter()
             .map(|span| (doc.line_of(span.start), doc.line_of(span.end - 1)))
             .collect();
-        return Ok(Outcome::Splices(rewrap_lines(
-            loaded,
-            &doc,
-            Some(&lines),
-            &ctx,
-        )?));
+        let mut splices = rewrap_lines(loaded, &doc, Some(&lines), &ctx)?;
+        splices.extend(table_aligns(&doc, &tables_touching(&doc, &lines)));
+        splices.sort_by_key(|splice| splice.range.start);
+        return Ok(Outcome::Splices(splices));
     }
     let target = match target {
         Target::Block(index) => index,
@@ -930,7 +979,12 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
         Action::Promote | Action::Demote => {
             shift_headings(&doc, target, if action == Action::Promote { -1 } else { 1 })?
         }
-        Action::Reflow => reflow_splices(&doc, &doc.prose_within(target), &ctx)?,
+        Action::Reflow => {
+            let mut splices = reflow_splices(&doc, &doc.prose_within(target), &ctx)?;
+            splices.extend(table_aligns(&doc, &tables_within(&doc, target)));
+            splices.sort_by_key(|splice| splice.range.start);
+            splices
+        }
         _ => {
             let sections = parsed.expect("content was parsed").sections;
             plan(&doc, target, action, subtree, sections, &ctx)?
@@ -974,7 +1028,8 @@ fn move_splices(
             let tight_items = doc.blocks[*index].kind == Kind::Item
                 && doc.blocks[dest].kind == Kind::Item
                 && !is_loose(doc, dest);
-            if tight_items {
+            let rows = doc.blocks[*index].kind == Kind::Row && doc.blocks[dest].kind == Kind::Row;
+            if tight_items || rows {
                 ""
             } else {
                 "\n"
@@ -1902,6 +1957,7 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     let mut lines: Option<String> = None;
     let mut all = false;
     let mut renumber = false;
+    let mut all_tables = false;
     let mut iter = args.iter();
     while let Some(raw) = iter.next() {
         let arg = text(raw, "argument")?;
@@ -1910,6 +1966,8 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
         }
         if arg == "--renumber" {
             renumber = true;
+        } else if arg == "--tables" {
+            all_tables = true;
         } else if arg == "--all" {
             all = true;
         } else if arg == "--at" || arg.starts_with("--at=") {
@@ -1957,9 +2015,31 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
             .map(|span| (doc.line_of(span.start), doc.line_of(span.end - 1)))
             .collect()
     });
-    let rewrap = |doc: &Doc| match block {
-        Some(index) => reflow_splices(doc, &doc.prose_within(index), &ctx),
-        None => rewrap_lines(&loaded, doc, ranges.as_deref(), &ctx),
+    if all_tables && !has_tables(&loaded) {
+        return Err("--tables works on markdown".into());
+    }
+    // Tables are lined up where the command is aimed at them, or
+    // everywhere with --tables.
+    let rewrap = |doc: &Doc| -> Result<Vec<Splice>, String> {
+        let (mut splices, tables) = match (block, &ranges) {
+            (Some(index), _) => (
+                reflow_splices(doc, &doc.prose_within(index), &ctx)?,
+                tables_within(doc, index),
+            ),
+            (None, Some(ranges)) => (
+                rewrap_lines(&loaded, doc, Some(ranges), &ctx)?,
+                tables_touching(doc, ranges),
+            ),
+            (None, None) => (rewrap_lines(&loaded, doc, None, &ctx)?, Vec::new()),
+        };
+        let tables = if all_tables {
+            tables_touching(doc, &[(1, usize::MAX)])
+        } else {
+            tables
+        };
+        splices.extend(table_aligns(doc, &tables));
+        splices.sort_by_key(|splice| splice.range.start);
+        Ok(splices)
     };
     let splices = if renumber {
         if loaded.code {
@@ -3216,6 +3296,142 @@ fn pod_entity(name: &str) -> Result<char, String> {
                 "E<{name}> has no plain form here; replace it first"
             ))
         }
+    })
+}
+
+/// The tables with a line on the given lines (1-based, inclusive).
+fn tables_touching(doc: &Doc, ranges: &[(usize, usize)]) -> Vec<usize> {
+    if doc.format != DocFormat::Markdown {
+        return Vec::new();
+    }
+    doc.all_blocks()
+        .into_iter()
+        .filter(|&index| {
+            let block = &doc.blocks[index];
+            let first = doc.line_of(block.range.start);
+            let last = doc.line_of(block.range.end.saturating_sub(1).max(block.range.start));
+            block.kind == Kind::Table && ranges.iter().any(|&(a, b)| first <= b && last >= a)
+        })
+        .collect()
+}
+
+/// The tables inside a block, or the table a row belongs to.
+fn tables_within(doc: &Doc, index: usize) -> Vec<usize> {
+    if doc.blocks[index].kind == Kind::Row {
+        return parent_of(doc, index).into_iter().collect();
+    }
+    let mut found = Vec::new();
+    let mut stack = vec![index];
+    while let Some(block) = stack.pop() {
+        if doc.blocks[block].kind == Kind::Table {
+            found.push(block);
+        }
+        stack.extend(doc.blocks[block].children.iter().copied());
+    }
+    found
+}
+
+/// Line up the pipes of each table. A table the renderer would read
+/// differently once aligned is left alone and reported.
+fn table_aligns(doc: &Doc, tables: &[usize]) -> Vec<Splice> {
+    let before = markdown::normalized_html(&doc.src);
+    let mut splices = Vec::new();
+    for &index in tables {
+        let range = doc.blocks[index].range.clone();
+        let Some(text) = tables::align(&doc.src[range.clone()]) else {
+            continue;
+        };
+        if text == doc.src[range.clone()] {
+            continue;
+        }
+        let splice = Splice { range, text };
+        if markdown::normalized_html(&apply(&doc.src, std::slice::from_ref(&splice))) == before {
+            splices.push(splice);
+        } else {
+            eprintln!(
+                "cli-compose-text: left the table at line {} alone: lining it up would change how it renders",
+                doc.line_of(splice.range.start)
+            );
+        }
+    }
+    splices
+}
+
+/// A table row from --table-row or --table-rows, put before, after or in
+/// place of a row, or at the end of a table.
+fn row_splice(
+    doc: &Doc,
+    index: usize,
+    action: Action,
+    compose_args: &[OsString],
+) -> Result<Splice, String> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut args = compose_args.iter();
+    while let Some(arg) = args.next() {
+        let arg = arg.to_string_lossy();
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
+            None => (arg.into_owned(), None),
+        };
+        let mut value = || -> Result<String, String> {
+            match &inline {
+                Some(value) => Ok(value.clone()),
+                None => args
+                    .next()
+                    .map(|value| value.to_string_lossy().into_owned())
+                    .ok_or_else(|| format!("{name} requires CELLS")),
+            }
+        };
+        match name.as_str() {
+            "--table-row" | "--tr" | "--compose-table-row" | "--compose-tr" => {
+                rows.push(crate::parse_table_cells(&value()?));
+            }
+            "--table-rows" | "--compose-table-rows" => {
+                rows.extend(value()?.split(';').map(crate::parse_table_cells));
+            }
+            _ => {
+                return Err(format!(
+                    "a table row is written with --table-row 'A,B,C' or --table-rows 'A,B;C,D', not {name}"
+                ))
+            }
+        }
+    }
+    if rows.is_empty() {
+        return Err("this action needs a row: --table-row 'A,B,C'".into());
+    }
+    let table = match doc.blocks[index].kind {
+        Kind::Row => parent_of(doc, index).expect("a row is in a table"),
+        _ => index,
+    };
+    let table_src = &doc.src[doc.blocks[table].range.clone()];
+    let columns = tables::cells(table_src.lines().next().unwrap_or("")).len();
+    if let Some(row) = rows.iter().find(|row| row.len() > columns) {
+        return Err(format!(
+            "the row has {} cells, but the table has {columns} columns",
+            row.len()
+        ));
+    }
+    let indent = tables::indent(table_src);
+    let mut text: String = rows
+        .iter()
+        .map(|row| tables::row_line(indent, row, columns))
+        .collect();
+    let range = doc.blocks[index].range.clone();
+    // A table at the very end of a file may lack its last newline.
+    let needs_newline = !doc.src[..range.end].ends_with('\n');
+    Ok(match action {
+        Action::Replace => {
+            if needs_newline {
+                text.pop();
+            }
+            Splice { range, text }
+        }
+        Action::Before => insert(range.start, text),
+        _ if needs_newline => {
+            text.pop();
+            insert(range.end, format!("\n{text}"))
+        }
+        _ => insert(range.end, text),
     })
 }
 

@@ -35,17 +35,18 @@ SELECTORS
     --at 'head2:Lists/item:3'
 
   KIND is heading, head1 to head6, list, item, para, code (a code block or POD
-  verbatim paragraph) or line. TEXT matches the start of the block's text with
-  whitespace collapsed; list markers and checkboxes are ignored. When no block
-  starts with TEXT, a block containing it matches, so heading:Block model
-  finds "3. Block model". A number instead of text picks the Nth block of that
-  kind, counting only the nearest ones, so item:3 is the third top-level item.
-  A last step of line:TEXT names the one line starting with, or else
-  containing, TEXT, as in --at 'line:7.011' --before, for the actions --lines
-  takes; line:/RE/ names the one line a regular expression matches. A selector
-  of one line step works on a file of any format. Every step must match
-  exactly one block; otherwise the command fails and lists the candidates with
-  their line numbers.
+  verbatim paragraph), table, row or line. A table's text is its header row,
+  and a row's its cells; row:N counts a table's body rows. TEXT matches the
+  start of the block's text with whitespace collapsed; list markers and
+  checkboxes are ignored. When no block starts with TEXT, a block containing
+  it matches, so heading:Block model finds "3. Block model". A number instead
+  of text picks the Nth block of that kind, counting only the nearest ones, so
+  item:3 is the third top-level item. A last step of line:TEXT names the one
+  line starting with, or else containing, TEXT, as in --at 'line:7.011'
+  --before, for the actions --lines takes; line:/RE/ names the one line a
+  regular expression matches. A selector of one line step works on a file of
+  any format. Every step must match exactly one block; otherwise the command
+  fails and lists the candidates with their line numbers.
 
 EDIT
 
@@ -103,6 +104,12 @@ EDIT
   --checklist-item, --heading and --code. New items take the marker, number
   style and indent of the list they join and are wrapped to fit. --subject
   and footers are not accepted.
+
+  Markdown tables: --before, --after and --replace on a row, and --append on a
+  table, take --table-row 'A,B,C' or --table-rows 'A,B;C,D'; a short row is
+  filled out with empty cells. --delete and the moves work on rows too. Any
+  edit that changes a table lines up its pipes, and --reflow on a table
+  does the same, keeping each column's alignment.
 
   Examples:
     cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done
@@ -185,8 +192,10 @@ CHECK
 
 REFLOW
 
-  Rewrap paragraphs and list items, leaving code, verbatim text, tables,
-  headings and paragraphs with hard line breaks alone.
+  Rewrap paragraphs and list items, leaving code, verbatim text, headings and
+  paragraphs with hard line breaks alone. Markdown tables are lined up where
+  --lines or --at reach them; a whole-file reflow leaves them as they are
+  unless --tables is given.
 
   --all           Rewrap the paragraphs with a line past the margin, leaving
                   the rest as they are; the default
@@ -198,6 +207,7 @@ REFLOW
                   first, such as 1, 2, 3 or a), b), c), moving lines under
                   a marker that grows or shrinks; with --lines or --at, only
                   the lists there
+  --tables        Also line up the pipes of every markdown table
 
   A change that would alter what a formatter makes of the file is left out
   and reported: for markdown, the rendered HTML; for POD, the paragraphs as

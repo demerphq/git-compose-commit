@@ -797,8 +797,14 @@ showed; a link is refused, since code cannot hold one. `--as para` turns code
 back into paragraphs wrapped to fit, escaped so they show as written.
 `--as bullets` and `--as numbers` turn a list, or the list an item belongs to,
 into one in the bullet or number style the file uses elsewhere. With `--lines`,
-`--as` converts every block of that kind the lines touch. `--done` and `--todo`
-tick or clear a markdown item's checkbox without retyping its text:
+`--as` converts every block of that kind the lines touch. In a markdown table,
+`table:` selects the table by its header row and `row:` a body row by its cells
+or number. `--before`, `--after` and `--replace` on a row, and `--append` on a
+table, take `--table-row 'A,B,C'` or `--table-rows 'A,B;C,D'`, filling out a
+short row with empty cells, and `--delete` and the moves work on rows. Any edit
+that changes a table lines up its pipes, keeping each column's alignment.
+`--done` and `--todo` tick or clear a markdown item's checkbox without retyping
+its text:
 
 ```sh
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done
@@ -815,19 +821,19 @@ endings and final newline.
 `--lines A-B` selects whole lines instead of a block, whatever blocks they cut
 through: `7`, `10-20`, `30-$` for the rest of the file, or a list such as
 `1-3,9`; `substitute` and `reflow` take the same syntax. One range takes
-`--show`, `--replace`, `--before`, `--after`, `--delete` and `--reflow`, and
-several take `--show`, `--delete` and `--reflow`. Composed content is indented
-like the first line replaced, or the line it is placed beside, and wrapped to
-fit. Raw content is written exactly as given: `--raw TEXT` adds one line and may
-be repeated, and `--raw-file PATH` adds a file, or standard input for `-`. Raw
-content also works with `--at`, where `--replace` swaps the whole block. Line
-numbers go stale after an earlier edit, so `--expect TEXT` makes the command
-fail unless the selection contains `TEXT`. It works with `--at` too.
-`--move-before WHERE` and `--move-after WHERE` move the selected block, with
-everything nested in it, or the selected lines. `WHERE` is a line number, `$`
-for the last line, or a selector. A block placed beside a block is spaced like
-its neighbours, with no gap in a tight list, while lines move exactly as they
-are.
+`--show`, `--replace`, `--before`, `--after`, `--delete`, `--reflow`, `--as` and
+the moves, and several take `--show`, `--delete`, `--reflow` and `--as`.
+Composed content is indented like the first line replaced, or the line it is
+placed beside, and wrapped to fit. Raw content is written exactly as given:
+`--raw TEXT` adds one line and may be repeated, and `--raw-file PATH` adds a
+file, or standard input for `-`. Raw content also works with `--at`, where
+`--replace` swaps the whole block. Line numbers go stale after an earlier edit,
+so `--expect TEXT` makes the command fail unless the selection contains `TEXT`.
+It works with `--at` too. `--move-before WHERE` and `--move-after WHERE` move
+the selected block, with everything nested in it, or the selected lines. `WHERE`
+is a line number, `$` for the last line, or a selector. A block placed beside a
+block is spaced like its neighbours, with no gap in a tight list, while lines
+move exactly as they are.
 
 ```sh
 cli-compose-text edit Changes --lines 14-15 --expect 'configured archiver' \
@@ -887,13 +893,15 @@ refill the paragraphs they select. `--all`, the default, rewraps only paragraphs
 with a line past the margin, so text wrapped by hand keeps its breaks wherever
 they already fit. `--renumber` also numbers each ordered list's items in turn
 from its first, as `1.`, `2.`, `3.` or `a)`, `b)`, `c)`, in the whole file or in
-the lists `--lines` or `--at` pick. When a marker grows from `9.` to `10.`, the
-spaces after it take up the difference if they can, and otherwise the item's
-wrapped lines and nested blocks move with its text. It leaves out, and reports,
-any change that would alter what a formatter makes of the file. For markdown it
-compares the rendered HTML before and after. For POD it reads the file as
-Pod::Simple does, so text after `=cut` and data in a `=begin` region that broken
-POD leaves open stay as they are.
+the lists `--lines` or `--at` pick. Markdown tables that `--lines` or `--at`
+reach have their pipes lined up; a whole-file reflow leaves tables alone unless
+`--tables` is given, so a small rewrap does not realign every table in the file.
+When a marker grows from `9.` to `10.`, the spaces after it take up the
+difference if they can, and otherwise the item's wrapped lines and nested blocks
+move with its text. It leaves out, and reports, any change that would alter what
+a formatter makes of the file. For markdown it compares the rendered HTML before
+and after. For POD it reads the file as Pod::Simple does, so text after `=cut`
+and data in a `=begin` region that broken POD leaves open stay as they are.
 
 In source code, such as `.c`, `.h`, `.xs`, `.rs`, `.pl`, `.pm`, `.sh` and `.py`
 files, `reflow`, `edit --reflow`, `substitute --reflow` and `check` work on

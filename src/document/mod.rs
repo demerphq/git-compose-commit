@@ -12,6 +12,7 @@ pub(crate) mod labels;
 mod markdown;
 mod plain;
 mod pod;
+pub(crate) mod tables;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DocFormat {
@@ -25,7 +26,10 @@ pub(crate) enum Kind {
     List,
     Item,
     Para,
-    /// Code, verbatim, tables, HTML and other blocks the editor leaves alone.
+    /// A markdown table, whose children are its body rows.
+    Table,
+    Row,
+    /// Code, verbatim, HTML and other blocks the editor leaves alone.
     Other,
 }
 
@@ -36,6 +40,8 @@ impl Kind {
             Kind::List => "list",
             Kind::Item => "item",
             Kind::Para => "para",
+            Kind::Table => "table",
+            Kind::Row => "row",
             Kind::Other => "block",
         }
     }
@@ -452,6 +458,8 @@ enum StepKind {
     Para,
     /// A markdown code block or a POD verbatim paragraph.
     Code,
+    Table,
+    Row,
     Line,
 }
 
@@ -471,7 +479,9 @@ impl StepKind {
             (StepKind::Heading(Some(want)), Kind::Heading(level)) => want == level,
             (StepKind::List, Kind::List)
             | (StepKind::Item, Kind::Item)
-            | (StepKind::Para, Kind::Para) => true,
+            | (StepKind::Para, Kind::Para)
+            | (StepKind::Table, Kind::Table)
+            | (StepKind::Row, Kind::Row) => true,
             _ => false,
         }
     }
@@ -483,6 +493,8 @@ impl StepKind {
             StepKind::Item => "item",
             StepKind::Para => "para",
             StepKind::Code => "code",
+            StepKind::Table => "table",
+            StepKind::Row => "row",
             StepKind::Line => "line",
         }
     }
@@ -508,6 +520,8 @@ fn step_kind(name: &str) -> Option<StepKind> {
         "item" => StepKind::Item,
         "para" => StepKind::Para,
         "code" | "verbatim" => StepKind::Code,
+        "table" => StepKind::Table,
+        "row" => StepKind::Row,
         "line" => StepKind::Line,
         _ => {
             let level = name.strip_prefix("head")?.parse::<usize>().ok()?;
@@ -549,7 +563,7 @@ fn parse_selector(selector: &str) -> Result<Vec<Step>, String> {
             .ok_or_else(|| format!("selector step '{raw}' must be KIND:TEXT or KIND:NUMBER"))?;
         let kind = step_kind(name).ok_or_else(|| {
             format!(
-                "unknown selector kind '{name}'; use heading, head1 to head6, list, item, para, code or line"
+                "unknown selector kind '{name}'; use heading, head1 to head6, list, item, para, code, table, row or line"
             )
         })?;
         let spec = spec.trim();
