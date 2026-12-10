@@ -1921,3 +1921,169 @@ fn check_reports_broken_markdown_links() {
     );
     assert!(!checked.status.success());
 }
+
+/// The words a documented command is made of, read as a shell would read
+/// single quotes.
+fn shell_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for ch in command.chars() {
+        match ch {
+            '\'' => {
+                quoted = !quoted;
+                started = true;
+            }
+            ' ' if !quoted => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            _ => {
+                word.push(ch);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
+}
+
+/// The commands a task index lists: in the help, each indented line under
+/// COMMON TASKS, two to a line where they are set apart; in markdown, each
+/// code span of the index table that is a whole command.
+fn indexed_commands(source: &str, markdown: bool) -> Vec<String> {
+    const COMMANDS: [&str; 6] = [
+        "edit ",
+        "substitute ",
+        "sub ",
+        "batch ",
+        "check ",
+        "reflow ",
+    ];
+    let is_command = |text: &str| COMMANDS.iter().any(|name| text.starts_with(name));
+    let mut found = Vec::new();
+    if markdown {
+        let span = regex::Regex::new("`([^`]+)`").unwrap();
+        let table = source
+            .lines()
+            .skip_while(|line| !line.starts_with("| To "))
+            .take_while(|line| line.starts_with('|'));
+        for line in table {
+            for captured in span.captures_iter(line) {
+                if is_command(&captured[1]) {
+                    found.push(captured[1].to_owned());
+                }
+            }
+        }
+    } else {
+        let gap = regex::Regex::new(" {3,}").unwrap();
+        let section = source
+            .lines()
+            .skip_while(|line| *line != "COMMON TASKS")
+            .skip(1)
+            .take_while(|line| !line.starts_with(|ch: char| ch.is_ascii_uppercase()));
+        for line in section {
+            if let Some(rest) = line.strip_prefix("    ") {
+                found.extend(
+                    gap.split(rest.trim())
+                        .filter(|command| is_command(command))
+                        .map(str::to_owned),
+                );
+            }
+        }
+    }
+    found
+}
+
+/// A file holding everything the task indexes name, so each documented
+/// command has something to work on.
+const TASKS: &str = "\
+# Tool
+
+## Install
+
+Install it with cargo, then try the words in it here.
+
+Run make test to check OldName.
+
+```sh
+make test
+```
+
+## Release
+
+- [ ] Recheck the assets
+- [ ] Tag it
+
+## Lists
+
+- First item
+- Second item
+
+## Options
+
+| Option | Meaning | Default |
+|--------|---------|---------|
+| --all  | every   | off     |
+| --old  | gone    | x       |
+
+## Contents
+
+## Old
+
+Stale old phrase, see plan A.
+";
+
+#[test]
+fn every_indexed_task_command_runs() {
+    let help = include_str!("../src/help/documents.txt");
+    let skill = include_str!("../skills/cli-compose-documents/SKILL.md");
+    let reference = include_str!("../docs/reference.md");
+    let from_help = indexed_commands(help, false);
+    let from_skill = indexed_commands(skill, true);
+    let from_reference = indexed_commands(reference, true);
+    assert!(from_help.len() >= 20, "{from_help:?}");
+    assert!(from_skill.len() >= 20, "{from_skill:?}");
+    // The reference repeats the skill's table.
+    assert_eq!(from_reference, from_skill);
+    for command in from_help.iter().chain(&from_skill) {
+        let dir = Scratch::new();
+        dir.write("README.md", TASKS);
+        dir.write("TODO.md", TASKS);
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(&dir.0)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .expect("run git");
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "README.md", "TODO.md"]);
+        let words: Vec<String> = shell_words(command)
+            .into_iter()
+            .filter(|word| !word.contains('*'))
+            .map(|word| {
+                if word == "FILE" {
+                    "README.md".to_owned()
+                } else {
+                    word
+                }
+            })
+            .collect();
+        let args: Vec<&str> = words.iter().map(String::as_str).collect();
+        let output = dir.run(&args);
+        assert!(
+            output.status.success(),
+            "the documented command `{command}` failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
