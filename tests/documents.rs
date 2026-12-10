@@ -1616,3 +1616,77 @@ fn promote_and_demote_move_a_whole_section() {
     ]);
     assert!(!refused.status.success());
 }
+
+#[test]
+fn renumber_keeps_an_inserted_item() {
+    let dir = Scratch::new();
+    for (selector, action, content, expected) in [
+        (
+            "item:two",
+            "--after",
+            "ins",
+            "1. one\n2. two\n3. ins\n4. three\n",
+        ),
+        (
+            "item:two",
+            "--before",
+            "ins",
+            "1. one\n2. ins\n3. two\n4. three\n",
+        ),
+        (
+            "item:one",
+            "--before",
+            "ins",
+            "1. ins\n2. one\n3. two\n4. three\n",
+        ),
+        (
+            "item:three",
+            "--after",
+            "ins",
+            "1. one\n2. two\n3. three\n4. ins\n",
+        ),
+    ] {
+        dir.write("a.md", "1. one\n2. two\n3. three\n");
+        dir.ok(&[
+            "edit",
+            "a.md",
+            "--at",
+            selector,
+            action,
+            "--list-item",
+            content,
+            "--renumber",
+        ]);
+        assert_eq!(dir.read("a.md"), expected, "{selector} {action}");
+    }
+    dir.write("b.txt", "Steps:\n\n  a) one\n  b) two\n  c) three\n");
+    dir.ok(&[
+        "edit",
+        "b.txt",
+        "--at",
+        "item:two",
+        "--after",
+        "--list-item",
+        "ins",
+        "--renumber",
+    ]);
+    assert_eq!(
+        dir.read("b.txt"),
+        "Steps:\n\n  a) one\n  b) two\n  c) ins\n  d) three\n"
+    );
+    dir.write("c.pod", "=over\n\n=item 1. one\n\n=item 2. two\n\n=back\n");
+    dir.ok(&[
+        "edit",
+        "c.pod",
+        "--at",
+        "item:one",
+        "--after",
+        "--list-item",
+        "ins",
+        "--renumber",
+    ]);
+    assert_eq!(
+        dir.read("c.pod"),
+        "=over\n\n=item 1. one\n\n=item 2.\n\nins\n\n=item 3. two\n\n=back\n"
+    );
+}
