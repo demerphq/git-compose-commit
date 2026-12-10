@@ -113,7 +113,8 @@ EDIT
               or POD verbatim text, showing what its markup showed; a
               link is refused. para turns code into paragraphs wrapped to
               fit, escaped to show as written. bullets and numbers turn a
-              list, or an item's list, into one in the file's style
+              list, or an item's list, into one in the file's style, or
+              another marker when the list beside it would run into it
   --move-before WHERE, --move-after WHERE
               Move the block, with everything nested in it, or the lines
               next to WHERE: a line number, $ for the last line, or a

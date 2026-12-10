@@ -3394,7 +3394,57 @@ fn convert_lists(
                 .unwrap_or('-'),
         )
     };
+    let mode = avoid_merging(doc, &lists, mode)?;
     marker_splices(doc, &lists, mode, None)
+}
+
+/// Markdown runs two neighbouring lists together when their markers are
+/// the same kind, a bullet character or a number delimiter. Pick another
+/// marker when the converted lists would join a neighbour that way.
+fn avoid_merging(doc: &Doc, lists: &[usize], mode: Markers) -> Result<Markers, String> {
+    if doc.format != DocFormat::Markdown || doc.plain {
+        return Ok(mode);
+    }
+    let first_marker = |list: usize| {
+        doc.blocks[list]
+            .children
+            .iter()
+            .find_map(|&child| doc.blocks[child].item.as_ref().map(|info| info.marker))
+    };
+    let mut taken: Vec<Marker> = Vec::new();
+    for &list in lists {
+        let siblings = match parent_of(doc, list) {
+            Some(parent) => doc.blocks[parent].children.clone(),
+            None => doc.roots.clone(),
+        };
+        let Some(at) = siblings.iter().position(|&index| index == list) else {
+            continue;
+        };
+        let around = [at.checked_sub(1), Some(at + 1)];
+        for neighbour in around.into_iter().flatten().filter_map(|i| siblings.get(i)) {
+            if doc.blocks[*neighbour].kind == Kind::List && !lists.contains(neighbour) {
+                taken.extend(first_marker(*neighbour));
+            }
+        }
+    }
+    let clashes = |mode: Markers| {
+        taken.iter().any(|marker| match (mode, marker) {
+            (Markers::Numbers(mine), Marker::Number(_, theirs)) => mine == *theirs,
+            (Markers::Bullets(mine), Marker::Bullet(theirs)) => mine == *theirs,
+            _ => false,
+        })
+    };
+    let choices: Vec<Markers> = match mode {
+        Markers::Numbers(delimiter) => [delimiter, '.', ')'].map(Markers::Numbers).to_vec(),
+        Markers::Bullets(bullet) => [bullet, '-', '*', '+'].map(Markers::Bullets).to_vec(),
+        Markers::Renumber => vec![mode],
+    };
+    choices
+        .into_iter()
+        .find(|&choice| !clashes(choice))
+        .ok_or_else(|| {
+            "the list's neighbours use every marker of that kind, so it would run into them; put text between them first".into()
+        })
 }
 
 /// The text a markdown paragraph shows, for code: emphasis and code spans

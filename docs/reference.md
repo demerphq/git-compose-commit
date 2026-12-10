@@ -851,24 +851,27 @@ language set by `--code-lang`, or POD verbatim text, showing what its markup
 showed; a link is refused, since code cannot hold one. `--as para` turns code
 back into paragraphs wrapped to fit, escaped so they show as written.
 `--as bullets` and `--as numbers` turn a list, or the list an item belongs to,
-into one in the bullet or number style the file uses elsewhere. With `--lines`,
-`--as` converts every block of that kind the lines touch. In a markdown table,
-`table:` selects the table by its header row and `row:` a body row by its cells
-or number. `--before`, `--after` and `--replace` on a row, and `--append` on a
-table, take `--table-row 'A,B,C'` or `--table-rows 'A,B;C,D'`, filling out a
-short row with empty cells, and `--delete` and the moves work on rows. Any edit
-that changes a table lines up its pipes, keeping each column's alignment.
-`--toc` is content of its own for `--before`, `--after`, `--append` or
-`--replace`: a markdown table of contents of the headings after it, levels 2 and
-3 unless `--toc-levels A-B` says otherwise, written as a nested list of links
-between `<!-- toc 2-3 -->` and `<!-- /toc -->` markers. The markers record the
-levels, so every command that changes the file rebuilds the list, `check`
-reports one edited by hand out of step with the headings, and `reflow` rebuilds
-it. A command that rebuilds a list already in the file says so on standard
-error. Only markers with a level range are read, so a list between another
-tool's markers, such as markdown-toc's `<!-- toc -->`, is left to that tool.
-Anchors follow GitHub's, numbering repeated headings `-1`, `-2`. `--done` and
-`--todo` tick or clear a markdown item's checkbox without retyping its text:
+into one in the bullet or number style the file uses elsewhere. Markdown runs
+two neighbouring lists together when they share a bullet character or number
+delimiter, so a list next to one in that style gets another, such as `1)` beside
+`1.`. With `--lines`, `--as` converts every block of that kind the lines touch.
+In a markdown table, `table:` selects the table by its header row and `row:` a
+body row by its cells or number. `--before`, `--after` and `--replace` on a row,
+and `--append` on a table, take `--table-row 'A,B,C'` or
+`--table-rows 'A,B;C,D'`, filling out a short row with empty cells, and
+`--delete` and the moves work on rows. Any edit that changes a table lines up
+its pipes, keeping each column's alignment. `--toc` is content of its own for
+`--before`, `--after`, `--append` or `--replace`: a markdown table of contents
+of the headings after it, levels 2 and 3 unless `--toc-levels A-B` says
+otherwise, written as a nested list of links between `<!-- toc 2-3 -->` and
+`<!-- /toc -->` markers. The markers record the levels, so every command that
+changes the file rebuilds the list, `check` reports one edited by hand out of
+step with the headings, and `reflow` rebuilds it. A command that rebuilds a list
+already in the file says so on standard error. Only markers with a level range
+are read, so a list between another tool's markers, such as markdown-toc's
+`<!-- toc -->`, is left to that tool. Anchors follow GitHub's, numbering
+repeated headings `-1`, `-2`. `--done` and `--todo` tick or clear a markdown
+item's checkbox without retyping its text:
 
 ```sh
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done

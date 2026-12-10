@@ -2303,3 +2303,19 @@ fn renumber_keeps_where_a_list_starts() {
         "=over\n\n=item 1. one\n\n=item 2. three\n\n=item Note\n\n=back\n"
     );
 }
+
+#[test]
+fn as_numbers_keeps_a_list_apart_from_its_neighbour() {
+    let dir = Scratch::new();
+    dir.write("a.md", "- a\n- b\n\n1. one\n2. two\n");
+    dir.ok(&["edit", "a.md", "--at", "item:a", "--as", "numbers"]);
+    assert_eq!(dir.read("a.md"), "1) a\n2) b\n\n1. one\n2. two\n");
+    dir.ok(&["check", "a.md"]);
+    dir.write("b.md", "1. one\n2. two\n\n- a\n- b\n");
+    dir.ok(&["edit", "b.md", "--at", "item:one", "--as", "bullets"]);
+    assert_eq!(dir.read("b.md"), "* one\n* two\n\n- a\n- b\n");
+    // With text between them, the lists are apart already.
+    dir.write("c.md", "- a\n\nText.\n\n1. one\n");
+    dir.ok(&["edit", "c.md", "--at", "item:a", "--as", "numbers"]);
+    assert_eq!(dir.read("c.md"), "1. a\n\nText.\n\n1. one\n");
+}
