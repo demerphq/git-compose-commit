@@ -13,6 +13,7 @@ mod markdown;
 mod plain;
 mod pod;
 pub(crate) mod tables;
+pub(crate) mod toc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DocFormat {

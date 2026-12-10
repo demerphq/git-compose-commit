@@ -42,9 +42,12 @@ is wrapped to the margin. Add --renumber to an edit that inserts or deletes
 items to number the rest of the list in turn. In a markdown table, select
 table:HEADER and row:CELLS or row:N; rows take --table-row 'A,B,C' with
 --before, --after or --replace, or --append on the table, and every edit that
-changes a table lines up its pipes. For code, or anything to be written exactly,
-give --raw TEXT once per line, or --raw-file PATH, with - for stdin; both work
-with --at and --lines.
+changes a table lines up its pipes. --toc [--toc-levels 2-3], with --append on a
+heading or --before or --after, writes a table of contents between <!-- toc -->
+markers; every change to the file keeps it current, and reflow rebuilds one
+edited by hand. For code, or anything to be written exactly, give --raw TEXT
+once per line, or --raw-file PATH, with - for stdin; both work with --at and
+--lines.
 
 ## Find and replace
 

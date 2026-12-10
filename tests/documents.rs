@@ -1834,3 +1834,67 @@ fn table_rows_are_edited_and_lined_up() {
         "- item\n\n  | a   | b   |\n  |-----|-----|\n  | x   | y   |\n"
     );
 }
+
+#[test]
+fn toc_is_inserted_and_kept_up_to_date() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.md",
+        "# Project\n\n## Contents\n\n## Install\n\n### From `source`\n\n#### Deep\n\n## Usage [beta]\n\n## Install\n",
+    );
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "heading:Contents",
+        "--append",
+        "--toc",
+    ]);
+    let toc = "# Project\n\n## Contents\n\n<!-- toc 2-3 -->\n\n- [Install](#install)\n  - [From source](#from-source)\n- [Usage \\[beta\\]](#usage-beta)\n- [Install](#install-1)\n\n<!-- /toc -->\n\n## Install\n\n### From `source`\n\n#### Deep\n\n## Usage [beta]\n\n## Install\n";
+    assert_eq!(dir.read("a.md"), toc);
+    // Any change brings it up to date.
+    dir.ok(&[
+        "substitute",
+        "a.md",
+        "--find",
+        "## Usage [beta]",
+        "--with",
+        "## Usage",
+    ]);
+    assert!(dir.read("a.md").contains("- [Usage](#usage)\n"));
+    // A change made by hand is reported, and reflow rebuilds the list.
+    let stale = dir.read("a.md").replace("#### Deep", "### Deep");
+    dir.write("a.md", &stale);
+    let checked = dir.run(&["check", "a.md"]);
+    assert!(
+        String::from_utf8_lossy(&checked.stdout)
+            .contains("a.md:5: the table of contents is out of date"),
+        "{checked:?}"
+    );
+    dir.ok(&["reflow", "a.md"]);
+    assert!(dir
+        .read("a.md")
+        .contains("  - [From source](#from-source)\n  - [Deep](#deep)\n"));
+    dir.ok(&["check", "a.md"]);
+    // Levels are kept in the marker.
+    dir.write(
+        "b.md",
+        "# A\n\n<!-- toc 1-1 -->\n<!-- tocstop -->\n\n# B\n\n## C\n",
+    );
+    dir.ok(&["reflow", "b.md"]);
+    assert_eq!(
+        dir.read("b.md"),
+        "# A\n\n<!-- toc 1-1 -->\n\n- [B](#b)\n\n<!-- tocstop -->\n\n# B\n\n## C\n"
+    );
+    let refused = dir.run(&[
+        "edit",
+        "b.md",
+        "--at",
+        "heading:A",
+        "--append",
+        "--toc",
+        "--toc-levels",
+        "4-2",
+    ]);
+    assert!(!refused.status.success());
+}

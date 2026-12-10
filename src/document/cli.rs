@@ -7,11 +7,11 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use super::tables;
 use super::{
     apply, comments, editorconfig, labels, markdown, names_a_line_only, unified_diff, whole_lines,
     Doc, DocFormat, Kind, Marker, Selected, Splice,
 };
+use super::{tables, toc};
 use crate::Charset;
 use crate::{
     display_width, format_list_at, format_message, format_pod_list, hang_wrap,
@@ -421,6 +421,17 @@ impl Common {
 
     /// Write, print or diff the result of a set of splices.
     fn finish(&self, loaded: &Loaded, splices: &[Splice]) -> Result<(), String> {
+        // A change to the headings would leave a table of contents behind,
+        // so every change brings each one up to date.
+        let refreshed;
+        let splices = if !splices.is_empty() && has_tables(loaded) {
+            refreshed = follow_up(loaded, splices.to_vec(), |edited, _| {
+                Ok(toc_splices(edited))
+            })?;
+            &refreshed[..]
+        } else {
+            splices
+        };
         let output = self.output.unwrap_or(Output::InPlace);
         match output {
             Output::Diff => {
@@ -488,6 +499,8 @@ struct EditStep {
     renumber: bool,
     /// The language of the code --as code makes.
     lang: Option<String>,
+    /// Insert a table of contents listing these heading levels.
+    toc: Option<(usize, usize)>,
 }
 
 impl EditStep {
@@ -541,6 +554,8 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
     let mut action = None;
     let mut subtree = false;
     let mut renumber = false;
+    let mut toc = false;
+    let mut toc_levels = None;
     let mut compose_args = Vec::new();
     let mut iter = args.iter();
     while let Some(raw) = iter.next() {
@@ -610,6 +625,20 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
             }
         } else if arg == "--renumber" {
             renumber = true;
+        } else if arg == "--toc" {
+            toc = true;
+        } else if arg == "--toc-levels" || arg.starts_with("--toc-levels=") {
+            let value = match arg.strip_prefix("--toc-levels=") {
+                Some(value) => value.to_owned(),
+                None => text(
+                    iter.next().ok_or("--toc-levels requires A-B")?,
+                    "--toc-levels",
+                )?,
+            };
+            toc_levels = Some(
+                toc::parse_levels(&value)
+                    .ok_or("--toc-levels takes heading levels A-B from 1 to 6, such as 2-3")?,
+            );
         } else if arg == "--subtree" {
             subtree = true;
         } else if arg == "--at" {
@@ -705,7 +734,16 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
             ));
         }
     }
-    if takes_content && compose_args.is_empty() && raw_content.is_empty() {
+    if toc_levels.is_some() && !toc {
+        return Err("--toc-levels goes with --toc".into());
+    }
+    let toc = toc.then(|| toc_levels.unwrap_or(toc::DEFAULT_LEVELS));
+    if toc.is_some() && (!takes_content || !compose_args.is_empty() || !raw_content.is_empty()) {
+        return Err(
+            "--toc is content on its own, for --before, --after, --append or --replace".into(),
+        );
+    }
+    if takes_content && compose_args.is_empty() && raw_content.is_empty() && toc.is_none() {
         return Err("this action needs content, such as --text or --list-item".into());
     }
     if !takes_content && !compose_args.is_empty() {
@@ -742,6 +780,7 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
         takes_content,
         renumber,
         lang,
+        toc,
     })
 }
 
@@ -813,6 +852,7 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
         compose_args,
         takes_content,
         lang,
+        toc,
         ..
     } = step;
     let doc = loaded.doc();
@@ -864,6 +904,14 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
             &destination,
             action == Action::MoveBefore,
         )?));
+    }
+    if let Some(levels) = toc {
+        if doc.format != DocFormat::Markdown || doc.plain || loaded.code {
+            return Err("--toc works on markdown".into());
+        }
+        return Ok(Outcome::Splices(vec![toc_insert(
+            &doc, &target, action, levels,
+        )?]));
     }
     if let Target::Block(index) = target {
         let kind = doc.blocks[index].kind;
@@ -2030,7 +2078,11 @@ fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
                 rewrap_lines(&loaded, doc, Some(ranges), &ctx)?,
                 tables_touching(doc, ranges),
             ),
-            (None, None) => (rewrap_lines(&loaded, doc, None, &ctx)?, Vec::new()),
+            (None, None) => {
+                let mut splices = rewrap_lines(&loaded, doc, None, &ctx)?;
+                splices.extend(toc_splices(doc));
+                (splices, Vec::new())
+            }
         };
         let tables = if all_tables {
             tables_touching(doc, &[(1, usize::MAX)])
@@ -2092,6 +2144,9 @@ fn check(args: &[OsString]) -> Result<ExitCode, String> {
         } else {
             check_doc(&doc, width)
         };
+        if has_tables(&loaded) {
+            problems.extend(markdown_problems(&doc));
+        }
         if let (Some(style), Some(width)) = (loaded.comments, width) {
             for (line, columns) in comments::long_lines(&doc.src, style, loaded.perl, width) {
                 let what = if style == comments::Style::Quote {
@@ -2121,6 +2176,20 @@ fn check(args: &[OsString]) -> Result<ExitCode, String> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// Report what in a markdown file has fallen out of step with the rest of
+/// it.
+fn markdown_problems(doc: &Doc) -> Vec<String> {
+    toc_splices(doc)
+        .iter()
+        .map(|splice| {
+            format!(
+                "{}: the table of contents is out of date; cli-compose-text reflow rebuilds it",
+                doc.line_of(splice.range.start) - 1
+            )
+        })
+        .collect()
 }
 
 /// Report prose lines past the margin and, for POD, verbatim lines past
@@ -3297,6 +3366,101 @@ fn pod_entity(name: &str) -> Result<char, String> {
             ))
         }
     })
+}
+
+/// Empty table of contents markers placed as composed content would be;
+/// the list is filled in when the change is written.
+fn toc_insert(
+    doc: &Doc,
+    target: &Target,
+    action: Action,
+    levels: (usize, usize),
+) -> Result<Splice, String> {
+    let markers = format!("{}\n{}\n", toc::marker(levels), toc::CLOSING);
+    let range = match target {
+        Target::Block(index) => doc.blocks[*index].range.clone(),
+        Target::Lines(spans) => spans[0].clone(),
+    };
+    Ok(match (target, action) {
+        (_, Action::Replace) => Splice {
+            range,
+            text: markers,
+        },
+        (_, Action::Before) => insert(range.start, format!("{markers}\n")),
+        (_, Action::After) => insert(range.end, format!("\n{markers}")),
+        (Target::Block(index), Action::Append)
+            if matches!(doc.blocks[*index].kind, Kind::Heading(_)) =>
+        {
+            let block = &doc.blocks[*index];
+            let end = block
+                .children
+                .iter()
+                .copied()
+                .take_while(|&child| !matches!(doc.blocks[child].kind, Kind::Heading(_)))
+                .last()
+                .map_or(block.own.end, |child| doc.blocks[child].range.end);
+            insert(end, format!("\n{markers}"))
+        }
+        _ => return Err("--append --toc takes a heading".into()),
+    })
+}
+
+/// Each table of contents rebuilt from the headings after it, where it
+/// has fallen out of date.
+fn toc_splices(doc: &Doc) -> Vec<Splice> {
+    if doc.format != DocFormat::Markdown || doc.plain {
+        return Vec::new();
+    }
+    let regions = toc::regions(&doc.src);
+    if regions.is_empty() {
+        return Vec::new();
+    }
+    let mut headings: Vec<(usize, usize, String)> = doc
+        .all_blocks()
+        .into_iter()
+        .filter_map(|index| match doc.blocks[index].kind {
+            Kind::Heading(level) => Some((
+                doc.blocks[index].own.start,
+                level,
+                markdown::inline_text(&doc.blocks[index].text),
+            )),
+            _ => None,
+        })
+        .collect();
+    headings.sort_by_key(|heading| heading.0);
+    let anchors = toc::anchors(headings.iter().map(|heading| heading.2.as_str()));
+    let bullet = doc
+        .all_blocks()
+        .into_iter()
+        .find_map(|index| match doc.blocks[index].item.as_ref()?.marker {
+            Marker::Bullet(ch) => Some(ch),
+            _ => None,
+        })
+        .unwrap_or('-');
+    regions
+        .iter()
+        .filter_map(|region| {
+            let (low, high) = region.levels;
+            let entries: Vec<(usize, String, String)> = headings
+                .iter()
+                .zip(&anchors)
+                .filter(|((start, level, _), _)| {
+                    *start >= region.end && (low..=high).contains(level)
+                })
+                .map(|((_, level, text), anchor)| (*level, text.clone(), anchor.clone()))
+                .collect();
+            let list = toc::list(&entries, bullet);
+            let body = if list.is_empty() {
+                "\n".to_owned()
+            } else {
+                format!("\n{list}\n")
+            };
+            (doc.src[region.body..region.end] != body).then_some(Splice {
+                range: region.body..region.end,
+                text: body,
+            })
+        })
+        .collect()
 }
 
 /// The tables with a line on the given lines (1-based, inclusive).

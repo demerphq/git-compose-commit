@@ -1,7 +1,7 @@
 //! Markdown block model from pulldown-cmark source offsets.
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
-use super::{normalize, tables, whole_lines, Block, ItemInfo, Kind, Marker};
+use super::{normalize, tables, toc, whole_lines, Block, ItemInfo, Kind, Marker};
 
 pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES
@@ -146,7 +146,34 @@ pub(crate) fn parse(src: &str) -> (Vec<Block>, Vec<usize>) {
         }
     }
     finish(src, &mut blocks);
+    // A table of contents is written by the tool, not by hand: its list is
+    // neither selected nor rewrapped.
+    for region in toc::regions(src) {
+        for block in &mut blocks {
+            if block.kind == Kind::List
+                && block.range.start >= region.body
+                && block.range.end <= region.end
+            {
+                block.kind = Kind::Other;
+                block.children.clear();
+            }
+        }
+    }
     (blocks, flat)
+}
+
+/// The text inline markdown shows: code spans and link text kept, markup
+/// and link targets dropped.
+pub(crate) fn inline_text(text: &str) -> String {
+    let mut out = String::new();
+    for event in Parser::new_ext(text, options()) {
+        match event {
+            Event::Text(text) | Event::Code(text) => out.push_str(&text),
+            Event::SoftBreak | Event::HardBreak => out.push(' '),
+            _ => {}
+        }
+    }
+    normalize(&out)
 }
 
 /// Fill in own ranges and matching text once all children are known.
