@@ -66,13 +66,13 @@ For a particular published version, download the corresponding installer from
 the GitHub Release, inspect it, and run it. For example:
 
 ```sh
-curl -fLO https://github.com/demerphq/git-compose-commit/releases/download/v0.4.0/install.sh
-sh install.sh v0.4.0
+curl -fLO https://github.com/demerphq/git-compose-commit/releases/download/v0.4.2/install.sh
+sh install.sh v0.4.2
 ```
 
 ```powershell
-Invoke-WebRequest https://github.com/demerphq/git-compose-commit/releases/download/v0.4.0/install.ps1 -OutFile install.ps1
-./install.ps1 -Version v0.4.0
+Invoke-WebRequest https://github.com/demerphq/git-compose-commit/releases/download/v0.4.2/install.ps1 -OutFile install.ps1
+./install.ps1 -Version v0.4.2
 ```
 
 The shell installer writes to `~/.local/bin` by default; set
