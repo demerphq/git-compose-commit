@@ -1284,13 +1284,11 @@ fn parse_args(
                     &value, "--stamp", "name", "plain",
                 )?)),
                 "--compose-checklist-item" => {
-                    let (state, text) = value
-                        .split_once(':')
-                        .ok_or("--checklist-item requires done:TEXT or todo:TEXT")?;
-                    let checked = match state {
-                        "done" => true,
-                        "todo" => false,
-                        _ => return Err("--checklist-item requires done:TEXT or todo:TEXT".into()),
+                    // done:TEXT is ticked, todo:TEXT or plain TEXT not.
+                    let (checked, text) = match value.split_once(':') {
+                        Some(("done", text)) => (true, text),
+                        Some(("todo", text)) => (false, text),
+                        _ => (false, value.as_str()),
                     };
                     if text.trim().is_empty() {
                         return Err("--checklist-item text cannot be empty".into());

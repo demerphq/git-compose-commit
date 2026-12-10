@@ -645,6 +645,12 @@ fn progress_and_checklists_render_and_validate() {
         ]),
         "[x] Schema\n[ ] Backfill\n"
     );
+    // Plain text is a todo item, colon and all.
+    assert_eq!(
+        message(&["--checklist-item=Backfill", "--checklist-item=Note: later"]),
+        "[ ] Backfill\n[ ] Note: later\n"
+    );
+    assert!(compose(args(&["--checklist-item=todo: "])).is_err());
     for value in ["101%", "1/0", "-1%", "NaN%"] {
         assert!(compose(args(&[&format!("--progress={value}")])).is_err());
     }

@@ -554,7 +554,8 @@ Refresh the cache safely
 List items wrap with continuation lines indented. You can omit `--list-end` at
 the end of the arguments or before another message section.
 
-For a checklist, repeat `--checklist-item` with `done:TEXT` or `todo:TEXT`:
+For a checklist, repeat `--checklist-item` with `done:TEXT` for a ticked item,
+and `todo:TEXT` or plain `TEXT` for an open one:
 
 ```sh
 cli-compose-text --checklist-item 'done:Schema' --checklist-item 'todo:Backfill'

@@ -63,7 +63,7 @@ LISTS
   --bullets            Start a bullet list (also --list=bullets)
   --list KIND          Start a numbered or bullets list
   --list-end           Return to the parent list
-  --checklist-item X   Add done:TEXT or todo:TEXT as a checklist item
+  --checklist-item X   Add done:TEXT, todo:TEXT or TEXT as a checklist item
   --bullet-char C      Mark bullets with -, * or + (default *)
 
   Starting a list inside a list nests it. --list-end returns to the parent;
