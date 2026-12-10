@@ -82,6 +82,8 @@ pub(crate) struct Block {
     pub(crate) loose: bool,
     /// POD verbatim paragraph.
     pub(crate) verbatim: bool,
+    /// Markdown code block, fenced or indented.
+    pub(crate) code: bool,
     /// POD verbatim blocks: total indent of the enclosing =over blocks.
     pub(crate) over_indent: usize,
 }
@@ -97,6 +99,7 @@ impl Block {
             item: None,
             loose: false,
             verbatim: false,
+            code: false,
             over_indent: 0,
         }
     }
@@ -199,7 +202,11 @@ impl Doc {
         format!(
             "  line {}: {} {text}",
             self.line_of(block.range.start),
-            block.kind.name()
+            if block.verbatim || block.code {
+                "code"
+            } else {
+                block.kind.name()
+            }
         )
     }
 
@@ -213,7 +220,7 @@ impl Doc {
         let mut stack: Vec<usize> = start.into_iter().rev().collect();
         while let Some(index) = stack.pop() {
             found.push(index);
-            if nearest_of.is_some_and(|kind| kind.matches(self.blocks[index].kind)) {
+            if nearest_of.is_some_and(|kind| kind.matches(&self.blocks[index])) {
                 continue;
             }
             stack.extend(self.blocks[index].children.iter().rev());
@@ -249,7 +256,7 @@ impl Doc {
                 Spec::Prefix(_) => self.descendants(scope, None),
             }
             .into_iter()
-            .filter(|&index| step.kind.matches(self.blocks[index].kind))
+            .filter(|&index| step.kind.matches(&self.blocks[index]))
             .collect();
             let matches: Vec<usize> = match &step.spec {
                 Spec::Ordinal(n) => candidates.get(n - 1).copied().into_iter().collect(),
@@ -443,6 +450,8 @@ enum StepKind {
     List,
     Item,
     Para,
+    /// A markdown code block or a POD verbatim paragraph.
+    Code,
     Line,
 }
 
@@ -453,8 +462,11 @@ pub(crate) enum Selected {
 }
 
 impl StepKind {
-    fn matches(self, kind: Kind) -> bool {
-        match (self, kind) {
+    fn matches(self, block: &Block) -> bool {
+        if self == StepKind::Code {
+            return block.verbatim || block.code;
+        }
+        match (self, block.kind) {
             (StepKind::Heading(None), Kind::Heading(_)) => true,
             (StepKind::Heading(Some(want)), Kind::Heading(level)) => want == level,
             (StepKind::List, Kind::List)
@@ -470,6 +482,7 @@ impl StepKind {
             StepKind::List => "list",
             StepKind::Item => "item",
             StepKind::Para => "para",
+            StepKind::Code => "code",
             StepKind::Line => "line",
         }
     }
@@ -494,6 +507,7 @@ fn step_kind(name: &str) -> Option<StepKind> {
         "list" => StepKind::List,
         "item" => StepKind::Item,
         "para" => StepKind::Para,
+        "code" | "verbatim" => StepKind::Code,
         "line" => StepKind::Line,
         _ => {
             let level = name.strip_prefix("head")?.parse::<usize>().ok()?;
@@ -535,7 +549,7 @@ fn parse_selector(selector: &str) -> Result<Vec<Step>, String> {
             .ok_or_else(|| format!("selector step '{raw}' must be KIND:TEXT or KIND:NUMBER"))?;
         let kind = step_kind(name).ok_or_else(|| {
             format!(
-                "unknown selector kind '{name}'; use heading, head1 to head6, list, item, para or line"
+                "unknown selector kind '{name}'; use heading, head1 to head6, list, item, para, code or line"
             )
         })?;
         let spec = spec.trim();

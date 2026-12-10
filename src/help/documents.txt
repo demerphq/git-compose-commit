@@ -34,17 +34,18 @@ SELECTORS
     --at 'heading:Performance Enhancements/item:Regex compilation'
     --at 'head2:Lists/item:3'
 
-  KIND is heading, head1 to head6, list, item, para or line. TEXT matches the
-  start of the block's text with whitespace collapsed; list markers and
-  checkboxes are ignored. When no block starts with TEXT, a block containing
-  it matches, so heading:Block model finds "3. Block model". A number instead
-  of text picks the Nth block of that kind, counting only the nearest ones, so
-  item:3 is the third top-level item. A last step of line:TEXT names the one
-  line starting with, or else containing, TEXT, as in --at 'line:7.011'
-  --before, for the actions --lines takes; line:/RE/ names the one line a
-  regular expression matches. A selector of one line step works on a file of
-  any format. Every step must match exactly one block; otherwise the command
-  fails and lists the candidates with their line numbers.
+  KIND is heading, head1 to head6, list, item, para, code (a code block or POD
+  verbatim paragraph) or line. TEXT matches the start of the block's text with
+  whitespace collapsed; list markers and checkboxes are ignored. When no block
+  starts with TEXT, a block containing it matches, so heading:Block model
+  finds "3. Block model". A number instead of text picks the Nth block of that
+  kind, counting only the nearest ones, so item:3 is the third top-level item.
+  A last step of line:TEXT names the one line starting with, or else
+  containing, TEXT, as in --at 'line:7.011' --before, for the actions --lines
+  takes; line:/RE/ names the one line a regular expression matches. A selector
+  of one line step works on a file of any format. Every step must match
+  exactly one block; otherwise the command fails and lists the candidates with
+  their line numbers.
 
 EDIT
 
@@ -64,6 +65,12 @@ EDIT
   --promote, --demote
               Raise or lower a heading one level, with every heading in
               its section; an underlined markdown heading stays at 1 or 2
+  --as KIND   Change the block's kind. code turns a paragraph into a
+              markdown code block, its language set by --code-lang LANG,
+              or POD verbatim text, showing what its markup showed; a
+              link is refused. para turns code into paragraphs wrapped to
+              fit, escaped to show as written. bullets and numbers turn a
+              list, or an item's list, into one in the file's style
   --move-before WHERE, --move-after WHERE
               Move the block, with everything nested in it, or the lines
               next to WHERE: a line number, $ for the last line, or a
@@ -74,10 +81,10 @@ EDIT
 
   --lines A-B picks whole lines instead of a block: 7, 10-20, 30-$ where $ is
   the last line, or a list such as 1-3,9, as it does in every command. One
-  range takes --show, --replace, --before, --after, --delete, --reflow and
-  the moves, whatever blocks the lines cut through; several take --show,
-  --delete and --reflow. Composed content is indented like the first line
-  replaced, or the line it is placed beside, and wrapped to fit.
+  range takes --show, --replace, --before, --after, --delete, --reflow, --as
+  and the moves, whatever blocks the lines cut through; several take --show,
+  --delete, --reflow and --as. Composed content is indented like the first
+  line replaced, or the line it is placed beside, and wrapped to fit.
 
   --raw TEXT       Write TEXT and a newline exactly as given; repeat it for
                    more lines

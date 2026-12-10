@@ -770,8 +770,9 @@ composer's plain style.
 
 A selector names a block by a path of `KIND:TEXT` steps, each searched inside
 the block the previous step found. `KIND` is `heading`, `head1` to `head6`,
-`list`, `item`, `para` or `line`. `TEXT` matches the start of the block's text
-with whitespace collapsed and list markers and checkboxes ignored; when no block
+`list`, `item`, `para`, `code` (a markdown code block or a POD verbatim
+paragraph) or `line`. `TEXT` matches the start of the block's text with
+whitespace collapsed and list markers and checkboxes ignored; when no block
 starts with it, a block containing it matches, so `heading:Block model` finds
 `3. Block model`. A number picks the Nth block of that kind instead. A last step
 of `line:TEXT` names the one line starting with, or else containing, `TEXT`,
@@ -789,8 +790,15 @@ The replacement keeps the item's marker, indent and nested items and is wrapped
 to the file's margin. Other actions are `--show`, `--before`, `--after`,
 `--append` (nested items, list items, or text at the end of a section),
 `--delete` and `--reflow`. `--promote` and `--demote` raise or lower a heading
-one level along with every heading in its section. `--done` and `--todo` tick or
-clear a markdown item's checkbox without retyping its text:
+one level along with every heading in its section. `--as KIND` changes a block's
+kind. `--as code` turns a paragraph into a fenced markdown code block, its
+language set by `--code-lang`, or POD verbatim text, showing what its markup
+showed; a link is refused, since code cannot hold one. `--as para` turns code
+back into paragraphs wrapped to fit, escaped so they show as written.
+`--as bullets` and `--as numbers` turn a list, or the list an item belongs to,
+into one in the bullet or number style the file uses elsewhere. With `--lines`,
+`--as` converts every block of that kind the lines touch. `--done` and `--todo`
+tick or clear a markdown item's checkbox without retyping its text:
 
 ```sh
 cli-compose-text edit TODO.md --at 'heading:Release/item:Recheck' --done

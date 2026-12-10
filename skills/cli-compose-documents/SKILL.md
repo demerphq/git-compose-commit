@@ -2,7 +2,7 @@
 name: cli-compose-documents
 description: Edit existing files from the command line instead of sed or perl -i - replace, insert, delete or move a block, line or line range; find and replace literally or by regex in one file or across git-tracked files; apply several edits atomically; check widths or rewrap prose in plain, markdown or POD files and comments in source code.
 metadata:
-  version: "11"
+  version: "12"
 ---
 
 # Edit existing files: prose, Changes, markdown, POD and source
@@ -17,9 +17,9 @@ once fails without writing and lists the candidates with line numbers, so use
 ## Choose the target
 
 - --at SELECTOR names a block by a path of KIND:TEXT steps, such as
-  'heading:Release/item:Recheck'. KIND is heading, head1 to head6, list, item
-  or para; TEXT matches the start of the block's text, or else text inside it,
-  and a number picks the Nth block.
+  'heading:Release/item:Recheck'. KIND is heading, head1 to head6, list, item,
+  para or code (a code block or POD verbatim); TEXT matches the start of the
+  block's text, or else text inside it, and a number picks the Nth block.
 - A last step line:TEXT names one line by its text, and line:/RE/ by a regular
   expression, as in --at 'line:7.011' or 'item:Fix/line:wrapped'. A selector
   of one line step works on any file, source code included.
@@ -32,8 +32,9 @@ Run cli-compose-text edit FILE TARGET ACTION [CONTENT]. Actions are --show,
 --replace (--subtree takes nested items or a whole section too), --before,
 --after, --append, --delete, --reflow, --done and --todo for checkboxes,
 --promote and --demote to move a heading and its whole section up or down a
-level, and --move-before or --move-after WHERE, where WHERE is a line number, $
-or a selector. There is no default action.
+level, --as code, para, bullets or numbers to turn a paragraph into code and
+back or a list into bullets or numbers, and --move-before or --move-after WHERE,
+where WHERE is a line number, $ or a selector. There is no default action.
 
 Composed content, such as --text, --list-item or --checklist-item, takes the
 list marker and indent of its place, continuing a sequence such as b) to c), and

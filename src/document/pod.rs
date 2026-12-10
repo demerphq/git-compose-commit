@@ -332,6 +332,7 @@ pub(crate) fn parse(src: &str) -> (Vec<Block>, Vec<usize>) {
             None if text.starts_with([' ', '\t']) => {
                 let mut block = Block::new(Kind::Other, range.clone());
                 block.verbatim = true;
+                block.text = normalize(text);
                 block.over_indent = over_indents.iter().sum();
                 attach(&mut blocks, &mut flat, &open, block);
                 extend(&mut blocks, &open, range.end);

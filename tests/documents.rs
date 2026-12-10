@@ -1616,3 +1616,142 @@ fn promote_and_demote_move_a_whole_section() {
     ]);
     assert!(!refused.status.success());
 }
+
+#[test]
+fn as_code_and_para_convert_pod_paragraphs() {
+    let dir = Scratch::new();
+    let pod = "=head1 SYNOPSIS\n\nCall C<< $obj->frob(1) >> and B<check> the E<lt>resultE<gt>\nfor X<frob>errors.\n\n  use Foo;\n  my $x = Foo->new(C<1>);\n\n=head1 SEE ALSO\n\nL<Bar>\n";
+    dir.write("a.pod", pod);
+    // Codes give way to what a formatter shows; the indent follows the
+    // file's existing verbatim text.
+    dir.ok(&["edit", "a.pod", "--at", "para:Call", "--as", "code"]);
+    assert_eq!(
+        dir.read("a.pod"),
+        "=head1 SYNOPSIS\n\n  Call $obj->frob(1) and check the <result>\n  for errors.\n\n  use Foo;\n  my $x = Foo->new(C<1>);\n\n=head1 SEE ALSO\n\nL<Bar>\n"
+    );
+    // Back again: wrapped to fit, with C< escaped so it still shows.
+    dir.ok(&["edit", "a.pod", "--lines", "3-7", "--as", "para"]);
+    assert_eq!(
+        dir.read("a.pod"),
+        "=head1 SYNOPSIS\n\nCall $obj->frob(1) and check the <result> for errors.\n\nuse Foo; my $x = Foo->new(CE<lt>1>);\n\n=head1 SEE ALSO\n\nL<Bar>\n"
+    );
+    let refused = dir.run(&["edit", "a.pod", "--at", "para:L<Bar>", "--as", "verbatim"]);
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("L<Bar> is a link"),
+        "{refused:?}"
+    );
+    let refused = dir.run(&["edit", "a.pod", "--at", "heading:SEE", "--as", "para"]);
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("this --as takes code"),
+        "{refused:?}"
+    );
+    // A verbatim line starting with = must not become a command.
+    dir.write("b.pod", "=pod\n\n    =head1 x\n\n=cut\n");
+    dir.ok(&[
+        "edit",
+        "b.pod",
+        "--at",
+        "verbatim:=head1",
+        "--as",
+        "paragraph",
+    ]);
+    assert_eq!(dir.read("b.pod"), "=pod\n\nZ<>=head1 x\n\n=cut\n");
+    dir.write("c.txt", "Text.\n");
+    let refused = dir.run(&["edit", "c.txt", "--lines", "1", "--as", "code"]);
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("work on markdown and POD"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn as_code_and_para_convert_markdown() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.md",
+        "# T\n\nRun `make test` and **then** check\n*each* result.\n\n- item\n\n  Nested para with ``a ``` tick``.\n\n```perl\nmy $x = $h->{a} * 2;\n- not a list\n\nsnake_case [x]\n```\n",
+    );
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "para:Run",
+        "--as",
+        "code",
+        "--code-lang",
+        "sh",
+    ]);
+    dir.ok(&["edit", "a.md", "--at", "para:Nested", "--as", "code"]);
+    assert_eq!(
+        dir.read("a.md"),
+        "# T\n\n```sh\nRun make test and then check\neach result.\n```\n\n- item\n\n  ````\n  Nested para with a ``` tick.\n  ````\n\n```perl\nmy $x = $h->{a} * 2;\n- not a list\n\nsnake_case [x]\n```\n"
+    );
+    // Back to text: markup is escaped, blank lines part paragraphs.
+    dir.ok(&["edit", "a.md", "--at", "code:my", "--as", "para"]);
+    dir.ok(&["edit", "a.md", "--at", "code:Nested", "--as", "para"]);
+    assert_eq!(
+        dir.read("a.md"),
+        "# T\n\n```sh\nRun make test and then check\neach result.\n```\n\n- item\n\n  Nested para with a \\`\\`\\` tick.\n\nmy $x = $h->{a} \\* 2; \\- not a list\n\nsnake_case \\[x\\]\n"
+    );
+    dir.write("b.md", "See [docs](x.md).\n");
+    let refused = dir.run(&["edit", "b.md", "--at", "para:See", "--as", "code"]);
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("the link to x.md"),
+        "{refused:?}"
+    );
+    let refused = dir.run(&[
+        "edit",
+        "b.md",
+        "--at",
+        "para:See",
+        "--as",
+        "para",
+        "--code-lang",
+        "x",
+    ]);
+    assert!(!refused.status.success());
+}
+
+#[test]
+fn as_bullets_and_numbers_convert_lists() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.md",
+        "* one\n* two\n  more two\n  * nested\n* [ ] three\n\nText.\n\n1) alpha\n2) beta\n   more beta\n",
+    );
+    dir.ok(&["edit", "a.md", "--at", "list:one", "--as", "numbers"]);
+    dir.ok(&["edit", "a.md", "--at", "item:beta", "--as", "bullets"]);
+    // Numbers take the file's ) style; bullets its *; nested lists stay.
+    assert_eq!(
+        dir.read("a.md"),
+        "1) one\n2) two\n   more two\n   * nested\n3) [ ] three\n\nText.\n\n* alpha\n* beta\n  more beta\n"
+    );
+    dir.write(
+        "b.pod",
+        "=over\n\n=item * one\n\n=item * two\n\n=back\n\n=over\n\n=item foo\n\n=back\n",
+    );
+    dir.ok(&["edit", "b.pod", "--at", "item:two", "--as", "numbers"]);
+    assert_eq!(
+        dir.read("b.pod"),
+        "=over\n\n=item 1. one\n\n=item 2. two\n\n=back\n\n=over\n\n=item foo\n\n=back\n"
+    );
+    let refused = dir.run(&["edit", "b.pod", "--at", "item:foo", "--as", "bullets"]);
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("is a label"),
+        "{refused:?}"
+    );
+    dir.write("c.txt", "Notes:\n\n  a) first\n     wrapped\n  b) second\n");
+    dir.ok(&["edit", "c.txt", "--lines", "3", "--as", "bullets"]);
+    assert_eq!(
+        dir.read("c.txt"),
+        "Notes:\n\n  - first\n    wrapped\n  - second\n"
+    );
+}
+
+#[test]
+fn renumber_keeps_a_checkbox() {
+    let dir = Scratch::new();
+    dir.write("a.md", "1. [ ] one\n3. [x] two\n");
+    dir.ok(&["reflow", "a.md", "--renumber"]);
+    assert_eq!(dir.read("a.md"), "1. [ ] one\n2. [x] two\n");
+}

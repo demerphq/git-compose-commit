@@ -72,12 +72,12 @@ pub(crate) fn parse(src: &str) -> (Vec<Block>, Vec<usize>) {
                 };
                 match kind {
                     Some(Kind::Other) => {
-                        attach(
-                            &mut blocks,
-                            &mut flat,
-                            &stack,
-                            Block::new(Kind::Other, lines),
-                        );
+                        let mut block = Block::new(Kind::Other, lines.clone());
+                        if let Tag::CodeBlock(kind) = &tag {
+                            block.code = true;
+                            block.text = normalize(code_body(&src[lines], kind));
+                        }
+                        attach(&mut blocks, &mut flat, &stack, block);
                     }
                     Some(Kind::Item) if item_info(src, range.start).is_none() => {
                         opaque_depth = 1;
@@ -282,4 +282,25 @@ pub(crate) fn normalized_html(src: &str) -> String {
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, Parser::new_ext(src, options()));
     normalize(&html)
+}
+
+/// The text of a code block without its fences or, for an indented block,
+/// with its indent left in.
+pub(crate) fn code_body<'a>(block: &'a str, kind: &pulldown_cmark::CodeBlockKind) -> &'a str {
+    if matches!(kind, pulldown_cmark::CodeBlockKind::Indented) {
+        return block;
+    }
+    let body = block.split_once('\n').map_or("", |(_, rest)| rest);
+    let trimmed = body.trim_end_matches('\n');
+    match trimmed.rfind('\n') {
+        Some(at) if is_fence(&trimmed[at + 1..]) => &body[..at + 1],
+        None if is_fence(trimmed) => "",
+        _ => body,
+    }
+}
+
+/// Is `line` a closing code fence?
+pub(crate) fn is_fence(line: &str) -> bool {
+    let line = line.trim();
+    line.len() >= 3 && (line.chars().all(|ch| ch == '`') || line.chars().all(|ch| ch == '~'))
 }
