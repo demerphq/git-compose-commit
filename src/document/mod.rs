@@ -121,6 +121,15 @@ pub(crate) struct Doc {
     /// Plain text: read line by line, with markdown's block kinds, and new
     /// text written plain.
     pub(crate) plain: bool,
+    /// Where each line starts, so a byte offset finds its line without
+    /// counting through the file.
+    line_starts: Vec<usize>,
+}
+
+fn line_starts(src: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(src.match_indices('\n').map(|(at, _)| at + 1))
+        .collect()
 }
 
 impl Doc {
@@ -131,6 +140,7 @@ impl Doc {
         };
         let mut doc = Doc {
             format,
+            line_starts: line_starts(&src),
             src,
             blocks,
             roots: Vec::new(),
@@ -144,6 +154,7 @@ impl Doc {
         let (blocks, flat) = plain::parse(&src);
         let mut doc = Doc {
             format: DocFormat::Markdown,
+            line_starts: line_starts(&src),
             src,
             blocks,
             roots: Vec::new(),
@@ -196,8 +207,9 @@ impl Doc {
         end
     }
 
+    /// The 1-based line holding byte `offset`.
     pub(crate) fn line_of(&self, offset: usize) -> usize {
-        self.src[..offset].matches('\n').count() + 1
+        self.line_starts.partition_point(|&start| start <= offset)
     }
 
     fn describe(&self, index: usize) -> String {

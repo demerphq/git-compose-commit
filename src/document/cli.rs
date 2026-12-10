@@ -3701,17 +3701,25 @@ fn tables_within(doc: &Doc, index: usize) -> Vec<usize> {
 /// Line up the pipes of each table. A table the renderer would read
 /// differently once aligned is left alone and reported.
 fn table_aligns(doc: &Doc, tables: &[usize]) -> Vec<Splice> {
+    let candidates: Vec<Splice> = tables
+        .iter()
+        .filter_map(|&index| {
+            let range = doc.blocks[index].range.clone();
+            let text = tables::align(&doc.src[range.clone()])?;
+            (text != doc.src[range.clone()]).then_some(Splice { range, text })
+        })
+        .collect();
+    if candidates.is_empty() {
+        return candidates;
+    }
+    // Check them all at once, and one by one only when that fails, so a
+    // file of many tables is rendered twice rather than once per table.
     let before = markdown::normalized_html(&doc.src);
+    if markdown::normalized_html(&apply(&doc.src, &candidates)) == before {
+        return candidates;
+    }
     let mut splices = Vec::new();
-    for &index in tables {
-        let range = doc.blocks[index].range.clone();
-        let Some(text) = tables::align(&doc.src[range.clone()]) else {
-            continue;
-        };
-        if text == doc.src[range.clone()] {
-            continue;
-        }
-        let splice = Splice { range, text };
+    for splice in candidates {
         if markdown::normalized_html(&apply(&doc.src, std::slice::from_ref(&splice))) == before {
             splices.push(splice);
         } else {

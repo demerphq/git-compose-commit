@@ -422,3 +422,12 @@ fn plain_reflow_keeps_item_layout_and_banner() {
         "****\n* box *\n****\n\n1.0\n    * one two three four\n      five six seven\n"
     );
 }
+
+#[test]
+fn line_of_counts_lines_from_one() {
+    let doc = md("a\nbb\n\nc");
+    assert_eq!(
+        [0, 1, 2, 4, 5, 6, 7].map(|offset| doc.line_of(offset)),
+        [1, 1, 2, 2, 3, 4, 4]
+    );
+}

@@ -2194,3 +2194,36 @@ fn renumber_keeps_an_inserted_item() {
         "=over\n\n=item 1. one\n\n=item 2.\n\nins\n\n=item 3. two\n\n=back\n"
     );
 }
+
+#[test]
+fn edits_on_a_large_file_stay_fast() {
+    // Line numbers were once found by counting from the start of the file
+    // for every block, so a write to a file of thousands of blocks took
+    // seconds. This file took over a minute that way in a debug build.
+    let dir = Scratch::new();
+    let mut src = String::from("# Big\n\n| a | b |\n|---|---|\n");
+    for row in 0..2000 {
+        src.push_str(&format!("| r{row} | v{row} |\n"));
+    }
+    for section in 0..1000 {
+        src.push_str(&format!("\n## Section {section}\n\nText {section}.\n\n"));
+        for item in 0..5 {
+            src.push_str(&format!("- item {section}.{item}\n"));
+        }
+    }
+    dir.write("big.md", &src);
+    let started = std::time::Instant::now();
+    dir.ok(&["edit", "big.md", "--lines", "5", "--delete"]);
+    dir.ok(&[
+        "edit",
+        "big.md",
+        "--at",
+        "row:r1000",
+        "--after",
+        "--table-row",
+        "x,y",
+    ]);
+    dir.ok(&["check", "big.md"]);
+    let took = started.elapsed();
+    assert!(took.as_secs() < 20, "three commands took {took:?}");
+}
