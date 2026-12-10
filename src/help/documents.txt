@@ -120,7 +120,8 @@ EDIT
               selector. A block placed beside a block is spaced like its
               neighbours; lines move exactly as they are.
   --renumber  Then number the items of the lists the edit touched in turn,
-              as reflow --renumber does
+              as reflow --renumber does, each from the number it started
+              at before the edit
 
   --lines A-B picks whole lines instead of a block: 7, 10-20, 30-$ where $ is
   the last line, or a list such as 1-3,9, as it does in every command. One

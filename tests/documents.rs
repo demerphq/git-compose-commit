@@ -2253,3 +2253,53 @@ fn selectors_prefer_an_exact_match() {
         "{refused}"
     );
 }
+
+#[test]
+fn renumber_keeps_where_a_list_starts() {
+    let dir = Scratch::new();
+    dir.write("a.md", "1. one\n2. two\n3. three\n");
+    dir.ok(&["edit", "a.md", "--at", "item:one", "--delete", "--renumber"]);
+    assert_eq!(dir.read("a.md"), "1. two\n2. three\n");
+    dir.write("a.md", "1. one\n2. two\n3. three\n");
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "item:one",
+        "--move-after",
+        "item:three",
+        "--renumber",
+    ]);
+    assert_eq!(dir.read("a.md"), "1. two\n2. three\n3. one\n");
+    // A list that starts elsewhere keeps its start.
+    dir.write("b.md", "5. five\n6. six\n7. seven\n");
+    dir.ok(&[
+        "edit",
+        "b.md",
+        "--at",
+        "item:five",
+        "--delete",
+        "--renumber",
+    ]);
+    assert_eq!(dir.read("b.md"), "5. six\n6. seven\n");
+    dir.write("c.txt", "Steps:\n\n  a) one\n  b) two\n  c) three\n");
+    dir.ok(&[
+        "edit",
+        "c.txt",
+        "--at",
+        "item:one",
+        "--delete",
+        "--renumber",
+    ]);
+    assert_eq!(dir.read("c.txt"), "Steps:\n\n  a) two\n  b) three\n");
+    // A labelled POD item among numbered ones is left alone.
+    dir.write(
+        "d.pod",
+        "=over\n\n=item 1. one\n\n=item 3. three\n\n=item Note\n\n=back\n",
+    );
+    dir.ok(&["reflow", "d.pod", "--renumber"]);
+    assert_eq!(
+        dir.read("d.pod"),
+        "=over\n\n=item 1. one\n\n=item 2. three\n\n=item Note\n\n=back\n"
+    );
+}

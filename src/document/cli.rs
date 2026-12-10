@@ -836,14 +836,30 @@ fn run_edit_renumbered(
             if loaded.code {
                 return Err("--renumber works on lists in markdown, POD and plain text".into());
             }
+            // Each list keeps the number it started at, so deleting or
+            // moving its first item does not leave it starting at 2.
+            let original = loaded.doc();
+            let lines: Vec<(usize, usize)> = splices
+                .iter()
+                .map(|splice| {
+                    let last = splice.range.end.max(splice.range.start + 1) - 1;
+                    (
+                        original.line_of(splice.range.start),
+                        original.line_of(last.min(original.src.len().saturating_sub(1))),
+                    )
+                })
+                .collect();
+            let starts: Vec<Option<usize>> = lists_touching(&original, &around(&lines))
+                .into_iter()
+                .map(|list| list_start(&original, list))
+                .collect();
             Ok(Outcome::Splices(follow_up(
                 loaded,
                 splices,
                 |edited, touched| {
-                    Ok(renumber_splices(
-                        edited,
-                        &lists_touching(edited, &around(touched)),
-                    ))
+                    let lists = lists_touching(edited, &around(touched));
+                    let starts = (lists.len() == starts.len()).then_some(&starts[..]);
+                    marker_splices(edited, &lists, Markers::Renumber, starts)
                 },
             )?))
         }
@@ -3378,7 +3394,7 @@ fn convert_lists(
                 .unwrap_or('-'),
         )
     };
-    marker_splices(doc, &lists, mode)
+    marker_splices(doc, &lists, mode, None)
 }
 
 /// The text a markdown paragraph shows, for code: emphasis and code spans
@@ -3849,7 +3865,8 @@ fn lists_within(doc: &Doc, index: usize) -> Vec<usize> {
 /// difference if they can; otherwise the item's other lines move with its
 /// text, nested lists included.
 fn renumber_splices(doc: &Doc, lists: &[usize]) -> Vec<Splice> {
-    marker_splices(doc, lists, Markers::Renumber).expect("renumbering cannot fail")
+    // Renumbering skips what it cannot number rather than failing.
+    marker_splices(doc, lists, Markers::Renumber, None).unwrap_or_default()
 }
 
 /// What to write for each item's marker.
@@ -3863,11 +3880,33 @@ enum Markers {
     Numbers(char),
 }
 
-fn marker_splices(doc: &Doc, lists: &[usize], mode: Markers) -> Result<Vec<Splice>, String> {
+/// The number a list's items count from: its first item's number, or the
+/// place of its first label, as 3 for c). None for a bulleted list.
+fn list_start(doc: &Doc, list: usize) -> Option<usize> {
+    let first = *doc.blocks[list]
+        .children
+        .iter()
+        .find(|&&child| doc.blocks[child].kind == Kind::Item)?;
+    match doc.blocks[first].item.as_ref()?.marker {
+        Marker::Number(number, _) => Some(number),
+        Marker::Label => item_label(doc, first).map(|(_, n)| n),
+        _ => None,
+    }
+}
+
+/// Rewrite the markers of each list's items. `starts`, one for each list,
+/// overrides the number a renumbered list counts from.
+fn marker_splices(
+    doc: &Doc,
+    lists: &[usize],
+    mode: Markers,
+    starts: Option<&[Option<usize>]>,
+) -> Result<Vec<Splice>, String> {
     let mut splices = Vec::new();
     // Column shifts, by the offset of the line they apply to.
     let mut shifts: std::collections::BTreeMap<usize, isize> = Default::default();
-    for &list in lists {
+    for (list_number, &list) in lists.iter().enumerate() {
+        let given = starts.and_then(|starts| starts[list_number]);
         let items: Vec<usize> = doc.blocks[list]
             .children
             .iter()
@@ -3888,6 +3927,7 @@ fn marker_splices(doc: &Doc, lists: &[usize], mode: Markers) -> Result<Vec<Splic
             (_, Some(Marker::Label)) if label.is_some() => (label.map_or(1, |(_, n)| n), '.'),
             _ => continue,
         };
+        let start = given.unwrap_or(start);
         for (position, &item) in items.iter().enumerate() {
             let info = doc.blocks[item].item.as_ref().expect("an item");
             if doc.format == DocFormat::Pod {
@@ -3907,6 +3947,8 @@ fn marker_splices(doc: &Doc, lists: &[usize], mode: Markers) -> Result<Vec<Splic
                         );
                         digits + dot
                     }
+                    // A labelled item among numbered ones is left as it is.
+                    _ if mode == Markers::Renumber => continue,
                     _ => {
                         return Err(format!(
                             "line {}: =item {} is a label, not a bullet or a number",
