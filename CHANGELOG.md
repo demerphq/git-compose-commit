@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - `add` adds to a file of changes such as `Changes` or `CHANGELOG.md`, and
   `release` starts a new release in it.

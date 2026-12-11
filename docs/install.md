@@ -25,16 +25,16 @@ cargo install git-compose-commit --locked
 On macOS or Linux, download the script, look it over, and run it:
 
 ```sh
-curl -fLO https://github.com/demerphq/git-compose-commit/releases/download/v0.6.1/install.sh
-sh install.sh v0.6.1
+curl -fLO https://github.com/demerphq/git-compose-commit/releases/download/v0.7.0/install.sh
+sh install.sh v0.7.0
 ```
 
 It writes to `~/.local/bin`; set `GIT_COMPOSE_COMMIT_INSTALL_DIR` to choose
 another directory. On Windows, in PowerShell:
 
 ```powershell
-Invoke-WebRequest https://github.com/demerphq/git-compose-commit/releases/download/v0.6.1/install.ps1 -OutFile install.ps1
-./install.ps1 -Version v0.6.1
+Invoke-WebRequest https://github.com/demerphq/git-compose-commit/releases/download/v0.7.0/install.ps1 -OutFile install.ps1
+./install.ps1 -Version v0.7.0
 ```
 
 `-InstallDir` chooses the directory. Neither script needs administrator rights
