@@ -316,7 +316,7 @@ fn put(request: Request, task: bool) -> Result<ExitCode, String> {
     }
     let splices = put_splices(&doc, &wanted, request.at.as_deref(), task, &ctx)?;
     request.common.finish(&loaded, &splices)?;
-    request.say(if task { "task added" } else { "note added" });
+    request.say(if task { "added" } else { "note added" });
     Ok(ExitCode::SUCCESS)
 }
 
@@ -373,12 +373,20 @@ pub(super) fn put_splices(
             Kind::Item => return Ok(vec![append_child_items(doc, index, item()?, ctx)?]),
             Kind::List => return plan(doc, index, Action::Append, false, item()?, ctx),
             Kind::Heading(_) => {
-                let blocks: Vec<usize> = doc.blocks[index]
+                let mut blocks: Vec<usize> = doc.blocks[index]
                     .children
                     .iter()
                     .copied()
                     .take_while(|&child| !matches!(doc.blocks[child].kind, Kind::Heading(_)))
                     .collect();
+                // A rule at the end is the next section's.
+                let rule = |block: usize| {
+                    let text = &doc.src[doc.blocks[block].range.clone()];
+                    doc.plain && crate::document::plain::rule(text.trim())
+                };
+                while blocks.last().is_some_and(|&last| rule(last)) {
+                    blocks.pop();
+                }
                 let end = blocks.last().map_or(doc.blocks[index].own.end, |&last| {
                     doc.blocks[last].range.end
                 });

@@ -3820,6 +3820,14 @@ fn changes_are_added_to_a_release() {
         ),
         "1.2\n  * Fixes\n    - b\n    - fix\n  * New\n    - c\n"
     );
+    // A rule between releases stays there.
+    assert_eq!(
+        added(
+            "____\n1.2 2020-02-02\n\n____\n1.1 2020-01-01\n\n  - a\n",
+            &["fix"]
+        ),
+        "____\n1.2 2020-02-02\n\n  - fix\n\n____\n1.1 2020-01-01\n\n  - a\n"
+    );
     dir.write(
         "CHANGELOG.md",
         "# Changes\n\n## [1.1] - 2020-01-01\n\n- a\n\n## [1.0]\n\n- z\n",
