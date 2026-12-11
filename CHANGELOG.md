@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - Three agent skills replace twelve: `git-compose-commit`, `cli-compose-text`
   and the new `cli-edit-text`. If you installed the old ones, see
