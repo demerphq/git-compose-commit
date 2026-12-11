@@ -562,12 +562,12 @@ silently as the file changes; refresh --git; and keeping reflow and check away
 from a raw markdown copy, which reflow can rewrap so that check then reports it
 out of date.
 
-1. Include regions: markers such as <!-- include t/example.t#synopsis -->
-   and <!-- /include --> whose contents a command refills from a file or from a
-   named region of one, the way --toc rebuilds a table of contents. Prior art:
-   mdBook {{#include}}, embedme, markdown-magic, cog. Files only: running a
-   command to fill a region, as cog and markdown-magic can, makes an edit
-   execute code and gives output that differs between machines.
+1. Include regions: markers such as `<!-- include t/example.t#synopsis -->` and
+ `<!-- /include -->` whose contents a command refills from a file or from a
+ named region of one, the way --toc rebuilds a table of contents. Prior art:
+ mdBook {{#include}}, embedme, markdown-magic, cog. Files only: running a
+ command to fill a region, as cog and markdown-magic can, makes an edit execute
+ code and gives output that differs between machines.
 2. Extract code blocks, such as cct extract --code-block lang:perl, so a test
    suite can run every example in a document. Prior art: rustdoc doctests,
    mdbook test, Python doctest, codedown.

@@ -60,30 +60,6 @@ notarization separately if your distribution requires them.
 6. Review the drafts in [announcements](announcements.md) and post only where
    and when you choose.
 
-## Installation after publication
-
-For a particular published version, download the corresponding installer from
-the GitHub Release, inspect it, and run it. For example:
-
-```sh
-curl -fLO https://github.com/demerphq/git-compose-commit/releases/download/v0.5.1/install.sh
-sh install.sh v0.5.1
-```
-
-```powershell
-Invoke-WebRequest https://github.com/demerphq/git-compose-commit/releases/download/v0.5.1/install.ps1 -OutFile install.ps1
-./install.ps1 -Version v0.5.1
-```
-
-The shell installer writes to `~/.local/bin` by default; set
-`GIT_COMPOSE_COMMIT_INSTALL_DIR` to choose another directory. PowerShell accepts
-`-InstallDir`. Both check the archive checksum and do not require administrator
-rights or Rust. They refuse to replace existing executables by default; pass
-`--force` to the shell installer or `-Force` to PowerShell for a deliberate
-upgrade. They stage both files, restore earlier files if a replacement fails,
-and warn about other executables found on `PATH`. A machine failure can still
-interrupt an upgrade. Ensure the chosen directory is on `PATH`.
-
-`cargo install git-compose-commit --locked` and
-`cargo binstall git-compose-commit` are alternatives. The latter uses the
-release archive naming in Cargo metadata.
+Installation for users is described in [install](install.md), whose commands
+name the version. Update them, and the [changelog](../CHANGELOG.md), in the
+release commit.

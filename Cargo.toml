@@ -2,14 +2,14 @@
 name = "git-compose-commit"
 version = "0.5.1"
 edition = "2021"
-description = "Build well-formatted Git commit messages from the command line"
+description = "Edit text files safely and write well-formatted text and Git commit messages"
 license = "MIT"
 repository = "https://github.com/demerphq/git-compose-commit"
 homepage = "https://github.com/demerphq/git-compose-commit"
 readme = "README.md"
-keywords = ["git", "commit", "cli", "agents"]
+keywords = ["git", "markdown", "text", "cli", "agents"]
 categories = ["command-line-utilities", "development-tools"]
-include = ["src/**", "skills/**", "scripts/**", "tests/end_to_end.rs", "tests/documents.rs", "tests/test_distribution.py", "tests/fixtures/**", "README.md", "LICENSE", "docs/**", "Cargo.toml", "Cargo.lock"]
+include = ["src/**", "skills/**", "scripts/**", "tests/end_to_end.rs", "tests/documents.rs", "tests/test_distribution.py", "tests/fixtures/**", "README.md", "CHANGELOG.md", "LICENSE", "docs/**", "!docs/announcements.md", "Cargo.toml", "Cargo.lock"]
 
 [package.metadata.binstall]
 pkg-url = "{repo}/releases/download/v{version}/{name}-v{version}-{target}.tar.gz"

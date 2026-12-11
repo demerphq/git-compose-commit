@@ -559,7 +559,7 @@ fn agent_skills_are_standalone_deterministic_and_extractable() {
         .map(|line| line.split_once('\t').expect("skill name and description"))
         .collect::<Vec<_>>();
     let names: Vec<_> = rows.iter().map(|(name, _)| *name).collect();
-    assert_eq!(rows.len(), 12);
+    assert_eq!(rows.len(), 3);
     let mut files = fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/skills"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -578,10 +578,12 @@ fn agent_skills_are_standalone_deterministic_and_extractable() {
         let mut lines = text.lines();
         assert_eq!(lines.next(), Some("---"));
         assert_eq!(lines.next(), Some(format!("name: {name}").as_str()));
-        assert_eq!(
-            lines.next(),
-            Some(format!("description: {description}").as_str())
-        );
+        // The listing is a short line; the document's own description says
+        // when to use the skill, which agents load at startup.
+        assert!(description.is_ascii() && description.len() <= 100, "{name}");
+        let trigger = lines.next().unwrap().strip_prefix("description: ").unwrap();
+        assert!(trigger.len() <= 450, "{name}: {}", trigger.len());
+        assert!(!trigger.contains(": "), "{name}: not plain YAML");
         assert_eq!(lines.next(), Some("metadata:"));
         let version = lines.next().unwrap();
         assert!(!version
@@ -698,7 +700,7 @@ fn agent_skills_synchronize_one_or_all_skills() {
     let marker = destination.join("git-compose-commit/.clias");
     assert_eq!(
         fs::read(&marker).unwrap(),
-        b"github.com/demerphq/git-compose-commit 1\n"
+        b"github.com/demerphq/git-compose-commit 2\n"
     );
 
     let repeated = Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
@@ -729,7 +731,7 @@ fn agent_skills_synchronize_one_or_all_skills() {
     assert!(all.status.success(), "{:?}", all.stderr);
     assert!(all.stdout.is_empty());
     let destination = repo.path().join("all skills");
-    assert_eq!(fs::read_dir(&destination).unwrap().count(), 12);
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 3);
     assert!(destination.join("cli-compose-text/SKILL.md").is_file());
 
     let output_arg = "--agent-usage-output-dir=invalid";

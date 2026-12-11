@@ -131,7 +131,8 @@ EDIT
               paragraph, list, code block, table row or table whole. Raw
               content always replaces the whole block
   --subtree   With --replace: replace an item with its nested items, or a
-              heading with its whole section
+              heading with its whole section. --toc and --include need it to
+              replace a heading
   --before    Insert content before the block, as a sibling
   --after     Insert content after the block, as a sibling
   --append    Add nested items to an item, items to a list, or content at
@@ -302,8 +303,9 @@ CHECK
   link to a file that does not exist, a [text][ref] or [ref][] reference with
   no definition, and an include region out of step with its file, or whose file
   or anchor cannot be read. A reference definition nothing uses, a heading that
-  skips a level, and a link that matches an anchor only when case is ignored,
-  are notes, which do not fail the check.
+  skips a level, a link that matches an anchor only when case is ignored, and a
+  comment or <tag> in the text that will not show, are notes, which do not fail
+  the check.
 
 REFLOW
 

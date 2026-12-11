@@ -27,41 +27,61 @@ class DistributionTests(unittest.TestCase):
         script = re.search(r"```sh\n(.*?)\n```", section, re.S).group(1)
         env = {**os.environ, "PATH": str(ROOT / "target/debug") + os.pathsep + os.environ["PATH"]}
         with tempfile.TemporaryDirectory() as tmp:
-            result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
+            result = subprocess.run(["sh", "-c", script], cwd=tmp, env={**env, "HOME": tmp}, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            files = list((Path(tmp) / ".agents/skills").glob("*/SKILL.md"))
-            self.assertEqual(len(files), 12)
+            files = list((Path(tmp) / ".claude/skills").glob("*/SKILL.md"))
+            self.assertEqual(len(files), 3)
             self.assertTrue(all(path.with_name(".clias").is_file() for path in files))
             before = {path: path.read_bytes() for path in files}
-            result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
+            result = subprocess.run(["sh", "-c", script], cwd=tmp, env={**env, "HOME": tmp}, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(before, {path: path.read_bytes() for path in files})
 
             # The same version is left alone, so a local edit survives a rerun.
             files[0].write_bytes(b"local change")
             before[files[0]] = b"local change"
-            result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
+            result = subprocess.run(["sh", "-c", script], cwd=tmp, env={**env, "HOME": tmp}, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(before, {path: path.read_bytes() for path in files})
 
             files[0].with_name(".clias").unlink()
-            result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
+            result = subprocess.run(["sh", "-c", script], cwd=tmp, env={**env, "HOME": tmp}, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(before, {path: path.read_bytes() for path in files})
         with tempfile.TemporaryDirectory() as tmp:
-            existing = Path(tmp) / ".agents/skills/cli-compose-bubbles/SKILL.md"
+            existing = Path(tmp) / ".claude/skills/cli-edit-text/SKILL.md"
             existing.parent.mkdir(parents=True)
             existing.write_text("keep this")
-            result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
+            result = subprocess.run(["sh", "-c", script], cwd=tmp, env={**env, "HOME": tmp}, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(existing.read_text(), "keep this")
-            self.assertEqual(list((Path(tmp) / ".agents/skills").glob("*/SKILL.md")), [existing])
+            self.assertEqual(list((Path(tmp) / ".claude/skills").glob("*/SKILL.md")), [existing])
 
             backup = existing.parent.rename(Path(tmp) / "prior-installation")
-            result = subprocess.run(["sh", "-c", script], cwd=tmp, env=env, capture_output=True)
+            result = subprocess.run(["sh", "-c", script], cwd=tmp, env={**env, "HOME": tmp}, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(existing.with_name(".clias").is_file())
             self.assertEqual((backup / "SKILL.md").read_text(), "keep this")
+
+    def test_documented_removal_of_retired_skills(self):
+        guide = (ROOT / "docs/agents.md").read_text()
+        section = guide.split("## Remove retired skills", 1)[1]
+        script = re.search(r"```sh\n(.*?)\n```", section, re.S).group(1)
+        ours = "github.com/demerphq/git-compose-commit 1\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            skills = Path(tmp) / ".claude/skills"
+            for name, marker in [("cli-compose-bubbles", ours), ("cli-compose-documents", ours),
+                                 ("cli-compose-text", ours), ("cli-edit-text", ours),
+                                 ("cli-compose-lists", None),
+                                 ("cli-compose-tables", "example.com/other 1\n")]:
+                (skills / name).mkdir(parents=True)
+                if marker:
+                    (skills / name / ".clias").write_text(marker)
+            result = subprocess.run(["sh", "-c", script], env={**os.environ, "HOME": tmp},
+                                    capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(sorted(path.name for path in skills.iterdir()),
+                             ["cli-compose-lists", "cli-compose-tables", "cli-compose-text", "cli-edit-text"])
 
     def test_artifacts_and_shell_installer(self):
         with tempfile.TemporaryDirectory() as tmp:

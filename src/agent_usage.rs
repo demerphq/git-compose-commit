@@ -6,54 +6,25 @@ use crate::clias::{self, Catalog, Skill, SupportingFile};
 
 const PRODUCER: &str = "github.com/demerphq/git-compose-commit";
 
-const SKILLS: &[(&str, &str)] = &[
+/// Each skill's name, its line in the listing, and its document. The
+/// listing is for choosing a skill to read, so it is kept to about 100
+/// characters; the longer description in the document's front matter tells
+/// an agent that has the skill installed when to use it.
+const SKILLS: &[(&str, &str, &str)] = &[
     (
         "git-compose-commit",
+        "Write a structured Git commit message and make the commit.",
         include_str!("../skills/git-compose-commit/SKILL.md"),
     ),
     (
         "cli-compose-text",
+        "Write something new: text, markdown or POD, with lists, tables, charts and diagrams.",
         include_str!("../skills/cli-compose-text/SKILL.md"),
     ),
     (
-        "cli-compose-message",
-        include_str!("../skills/cli-compose-message/SKILL.md"),
-    ),
-    (
-        "cli-compose-output",
-        include_str!("../skills/cli-compose-output/SKILL.md"),
-    ),
-    (
-        "cli-compose-tables",
-        include_str!("../skills/cli-compose-tables/SKILL.md"),
-    ),
-    (
-        "cli-compose-lists",
-        include_str!("../skills/cli-compose-lists/SKILL.md"),
-    ),
-    (
-        "cli-compose-footers",
-        include_str!("../skills/cli-compose-footers/SKILL.md"),
-    ),
-    (
-        "cli-compose-charts",
-        include_str!("../skills/cli-compose-charts/SKILL.md"),
-    ),
-    (
-        "cli-compose-flowcharts",
-        include_str!("../skills/cli-compose-flowcharts/SKILL.md"),
-    ),
-    (
-        "cli-compose-visuals",
-        include_str!("../skills/cli-compose-visuals/SKILL.md"),
-    ),
-    (
-        "cli-compose-bubbles",
-        include_str!("../skills/cli-compose-bubbles/SKILL.md"),
-    ),
-    (
-        "cli-compose-documents",
-        include_str!("../skills/cli-compose-documents/SKILL.md"),
+        "cli-edit-text",
+        "Change or check an existing file: edit, find and replace, rewrap, tidy, check links.",
+        include_str!("../skills/cli-edit-text/SKILL.md"),
     ),
 ];
 
@@ -94,12 +65,8 @@ pub fn handle(args: &[OsString]) -> Option<Result<(), String>> {
     Some((|| {
         let skills: Vec<_> = SKILLS
             .iter()
-            .map(|&(name, document)| {
+            .map(|&(name, description, document)| {
                 let front_matter = document.lines().skip(1).take_while(|line| *line != "---");
-                let description = front_matter
-                    .clone()
-                    .find_map(|line| line.strip_prefix("description: "))
-                    .ok_or_else(|| format!("missing description for skill '{name}'"))?;
                 let version = front_matter
                     .skip_while(|line| *line != "metadata:")
                     .skip(1)

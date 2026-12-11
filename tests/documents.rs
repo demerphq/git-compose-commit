@@ -2001,13 +2001,15 @@ fn shell_words(command: &str) -> Vec<String> {
 /// COMMON TASKS, two to a line where they are set apart; in markdown, each
 /// code span of the index table that is a whole command.
 fn indexed_commands(source: &str, markdown: bool) -> Vec<String> {
-    const COMMANDS: [&str; 6] = [
+    const COMMANDS: [&str; 8] = [
         "edit ",
         "substitute ",
         "sub ",
         "batch ",
         "check ",
         "reflow ",
+        "refresh ",
+        "extract ",
     ];
     let is_command = |text: &str| COMMANDS.iter().any(|name| text.starts_with(name));
     let mut found = Vec::new();
@@ -2092,15 +2094,15 @@ use Tool;
 #[test]
 fn every_indexed_task_command_runs() {
     let help = include_str!("../src/help/documents.txt");
-    let skill = include_str!("../skills/cli-compose-documents/SKILL.md");
-    let reference = include_str!("../docs/reference.md");
+    let skill = include_str!("../skills/cli-edit-text/SKILL.md");
+    let guide = include_str!("../docs/editing.md");
     let from_help = indexed_commands(help, false);
     let from_skill = indexed_commands(skill, true);
-    let from_reference = indexed_commands(reference, true);
+    let from_guide = indexed_commands(guide, true);
     assert!(from_help.len() >= 20, "{from_help:?}");
     assert!(from_skill.len() >= 20, "{from_skill:?}");
-    // The reference repeats the skill's table.
-    assert_eq!(from_reference, from_skill);
+    // The guide includes the skill's table.
+    assert_eq!(from_guide, from_skill);
     for command in from_help.iter().chain(&from_skill) {
         let dir = Scratch::new();
         dir.write("README.md", TASKS);
@@ -2123,10 +2125,11 @@ fn every_indexed_task_command_runs() {
         git(&["add", "README.md", "TODO.md"]);
         let words: Vec<String> = shell_words(command)
             .into_iter()
-            .filter(|word| !word.contains('*'))
             .map(|word| {
                 if word == "FILE" {
                     "README.md".to_owned()
+                } else if word.contains('*') {
+                    "TODO.md".to_owned()
                 } else {
                     word
                 }
@@ -3070,4 +3073,84 @@ fn extract_reads_a_pandoc_language() {
     );
     assert_eq!(dir.ok(&["extract", "a.md", "--lang", "perl"]), "1;\n");
     assert_eq!(dir.ok(&["extract", "a.md", "--lang", "sh"]), "ls\n");
+}
+
+/// The repository's own documents pass their own check, so contents lists,
+/// links and the task table copied from the skill stay right.
+#[test]
+fn the_documentation_passes_check() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![root.join("README.md")];
+    for entry in fs::read_dir(root.join("docs")).unwrap() {
+        let file = entry.unwrap().path();
+        if file.extension().is_some_and(|extension| extension == "md") {
+            files.push(file);
+        }
+    }
+    for entry in fs::read_dir(root.join("skills")).unwrap() {
+        files.push(entry.unwrap().path().join("SKILL.md"));
+    }
+    assert!(files.len() >= 9, "{files:?}");
+    let dir = Scratch::new();
+    for file in &files {
+        let checked = dir.run(&["check", "--wrap-width", "0", path(file)]);
+        assert!(
+            checked.status.success() && checked.stdout.is_empty(),
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr)
+        );
+    }
+}
+
+/// Every option a skill names is one the help describes.
+#[test]
+fn skills_name_only_real_options() {
+    let help = [
+        include_str!("../src/help/documents.txt"),
+        include_str!("../src/help/formats.txt"),
+        include_str!("../src/help/long.txt"),
+    ]
+    .concat();
+    let option = regex::Regex::new("--[a-z][a-z-]*").unwrap();
+    for skill in [
+        include_str!("../skills/git-compose-commit/SKILL.md"),
+        include_str!("../skills/cli-compose-text/SKILL.md"),
+        include_str!("../skills/cli-edit-text/SKILL.md"),
+    ] {
+        for found in option.find_iter(skill) {
+            let name = found.as_str().trim_end_matches('-');
+            // Git's own, and the numbered footers.
+            if matches!(name, "--amend" | "--file") {
+                continue;
+            }
+            assert!(help.contains(name), "{name}");
+        }
+    }
+}
+
+#[test]
+fn check_notes_text_that_will_not_show() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.md",
+        "# T\n\nBetween <!-- toc 2-3 --> and here.\n\nRun tool <file> with a<br>break, <b>bold</b> and `<name>`.\n\nSee <https://example.com>.\n\n<!-- a comment alone -->\n",
+    );
+    assert_eq!(
+        dir.ok(&["check", "a.md"]),
+        "a.md:3: note: an HTML comment does not show; put it in backticks to show it\na.md:5: note: a tag that is not HTML does not show; put it in backticks to show it\n"
+    );
+}
+
+#[test]
+fn unknown_help_topics_list_the_tools_own() {
+    let dir = Scratch::new();
+    let error = dir.fails(&["--help=nope"]);
+    assert!(
+        error.contains("formats") && error.contains("documents"),
+        "{error}"
+    );
+    let tables = dir.ok(&["--help=tables"]);
+    assert!(tables.contains("cli-compose-text - tables"), "{tables}");
+    assert!(dir.ok(&["--help"]).contains("flowcharts, visuals"));
 }

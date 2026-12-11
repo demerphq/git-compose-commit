@@ -95,6 +95,7 @@ pub(super) fn markdown_problems(doc: &Doc, path: &std::path::Path) -> Vec<String
             doc.line_of(start)
         ));
     }
+    problems.extend(hidden_text(doc));
     let label = |text: &str| normalize_label(text);
     let broken = RefCell::new(Vec::new());
     let callback = |link: pulldown_cmark::BrokenLink<'_>| {
@@ -409,3 +410,47 @@ pub(super) fn expand_tabs(line: &str) -> String {
     }
     output
 }
+
+/// Text a reader will not see: a comment, or something in angle brackets
+/// that is no HTML tag, such as a <name> placeholder, in a paragraph. Both
+/// are usually meant to be shown, and need backticks.
+fn hidden_text(doc: &Doc) -> Vec<String> {
+    use pulldown_cmark::{Event, Parser};
+    Parser::new_ext(&doc.src, markdown::options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            let Event::InlineHtml(html) = event else {
+                return None;
+            };
+            let what = if html.starts_with("<!--") {
+                "an HTML comment"
+            } else {
+                let name: String = html
+                    .trim_start_matches(['<', '/'])
+                    .chars()
+                    .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
+                    .collect::<String>()
+                    .to_ascii_lowercase();
+                if name.is_empty() || name.contains('-') || INLINE_TAGS.contains(&name.as_str()) {
+                    return None;
+                }
+                "a tag that is not HTML"
+            };
+            Some(format!(
+                "{}: note: {what} does not show; put it in backticks to show it",
+                doc.line_of(range.start)
+            ))
+        })
+        .collect()
+}
+
+/// HTML tags found inside text. A name with a hyphen is a custom element.
+const INLINE_TAGS: &[&str] = &[
+    "a", "abbr", "acronym", "area", "audio", "b", "bdi", "bdo", "big", "br", "button", "center",
+    "cite", "code", "data", "datalist", "del", "details", "dfn", "div", "em", "embed", "font", "g",
+    "i", "iframe", "img", "input", "ins", "kbd", "label", "map", "mark", "math", "meter",
+    "noscript", "object", "output", "p", "path", "picture", "progress", "q", "rp", "rt", "ruby",
+    "s", "samp", "script", "select", "slot", "small", "source", "span", "strike", "strong",
+    "style", "sub", "summary", "sup", "svg", "template", "textarea", "time", "track", "tt", "u",
+    "var", "video", "wbr",
+];

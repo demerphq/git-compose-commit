@@ -4401,10 +4401,15 @@ fn run_compose_text_inner() -> Result<ExitCode, String> {
             }
             Some(value) if value.starts_with("--help=") => {
                 let topic = &value["--help=".len()..];
-                let help = topic_help(topic)?.replace(
-                    "Use --help=long for the complete guide.",
-                    "Use git-compose-commit --help for the complete guide.",
-                );
+                let help = topic_help(topic)
+                    .map_err(|error| {
+                        error.replace("choose message,", "choose message, formats, documents,")
+                    })?
+                    .replace(
+                        "Use --help=long for the complete guide.",
+                        "Use git-compose-commit --help for the complete guide.",
+                    )
+                    .replacen("git-compose-commit - ", "cli-compose-text - ", 1);
                 println!("Some examples use git-compose-commit; omit Git options for cli-compose-text.\n\n{help}");
                 return Ok(ExitCode::SUCCESS);
             }

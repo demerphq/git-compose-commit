@@ -1,0 +1,729 @@
+# Writing text and commit messages
+
+`cli-compose-text` and `git-compose-commit` build text from the same options.
+`cli-compose-text` prints it or writes it to a file and never runs Git.
+`git-compose-commit` makes a commit with it. To change a file that already
+exists, see [editing files](editing.md).
+
+```sh
+git-compose-commit --subject 'Refresh cache after writes' \
+  --text 'Keep cached values in sync after each successful write.' \
+  --line 'Fixes: #123'
+```
+
+commits with this message:
+
+```text
+Refresh cache after writes
+
+Keep cached values in sync after each successful write.
+
+Fixes: #123
+```
+
+`--help=TOPIC` prints the help for one subject. The topics are `message`,
+`output`, `tables`, `lists`, `footers`, `charts`, `flowcharts`, `visuals`,
+`bubbles` and `examples`, and for `cli-compose-text` also `formats` and
+`documents`.
+
+## Contents
+
+<!-- toc 2-2 -->
+
+- [Preview and commit](#preview-and-commit)
+- [How this interacts with Git](#how-this-interacts-with-git)
+- [Compose a message](#compose-a-message)
+- [Lists](#lists)
+- [Tables](#tables)
+- [Fields and callouts](#fields-and-callouts)
+- [Numbered footers](#numbered-footers)
+- [Markdown and POD output](#markdown-and-pod-output)
+
+<!-- /toc -->
+
+## Preview and commit
+
+By default, `git-compose-commit` builds the message and runs `git commit`.
+To inspect the message first, use `--stdout`:
+
+```sh
+git-compose-commit --subject 'Preview this message' --text 'No commit is made.' --stdout
+```
+
+The preview reads Git's configured comment prefix and prints the composed
+message. To create a commit, rerun the command without `--stdout`.
+
+Use `--output FILE` to write the message to a file instead. **This also skips
+`git commit`**: it does not both write the file and create a commit.
+
+```sh
+git-compose-commit --subject 'Preview this message' \
+  --text 'No commit is made.' --output /tmp/message.txt
+```
+
+`--output` overwrites an existing file. Neither output mode can be combined
+with Git commit options such as `--all` or `--signoff`, and the two output
+modes cannot be combined with each other.
+
+## How this interacts with Git
+
+When neither `--stdout` nor `--output` is present, the tool writes the
+composed message to a temporary file and runs `git commit -F` with that file.
+Git handles the commit normally, including its configured cleanup and hooks.
+Arguments the tool does not consume are passed to `git commit`, so you can
+mix Git options with message options:
+
+```sh
+git-compose-commit --all --subject 'Refresh the cache' --signoff
+```
+
+Do not pass Git message options such as `-m`, `--message`, or `--file`; they
+conflict with the generated message file. Use the compose options to build
+the message instead.
+
+`--` keeps its usual Git meaning: it ends option parsing and is passed through
+to Git. Arguments after it are pathspecs:
+
+```sh
+git-compose-commit --subject 'Update the parser' -- src/parser.rs
+```
+
+## Compose a message
+
+`cli-compose-text compose` takes these options and prints the text, or writes it
+with `--output FILE`. `compose` is the default command, so
+`cli-compose-text --text ...` means the same, and the examples below leave it
+out. `git-compose-commit` takes the same options. The subject is always the
+first line, wherever `--subject` appears in the arguments. Other message
+sections appear in argument order, separated by blank lines.
+
+| Option | Output |
+| --- | --- |
+| `--subject TEXT` | Subject line. May be specified once. |
+| `--text TEXT` | Prose paragraph. Whitespace is normalized and text wraps to the message margin. |
+| `--field KEY:VALUE` | Add an aligned key/value row. Adjacent fields form one block. |
+| `--note TEXT` | Add a wrapped paragraph labeled `Note:`. |
+| `--warning TEXT` | Add a wrapped paragraph labeled `Warning:`. |
+| `--wrap-width N` | Set the global message margin; defaults to 72 columns without a config setting (20–256). |
+| `--detail TEXT` | Unwrapped text block with four spaces added before each line. |
+| `--line TEXT` | One unwrapped line. Embedded newlines are rejected. |
+
+Repeat `--text`, `--detail`, and `--line` to add sections. Values may follow
+the option or use `=`:
+
+```sh
+--text 'A paragraph of prose.'
+--text='A paragraph of prose.'
+```
+
+`--detail` keeps line breaks and indents every line; `--line` keeps one line
+unwrapped. For example:
+
+```sh
+git-compose-commit --subject 'Document runtime settings' \
+  --text 'Keep the current defaults.' \
+  --detail 'BACKEND=sqlite
+RETRIES=3' \
+  --line 'Reviewed-by: Ada' --stdout
+```
+
+Output:
+
+```text
+Document runtime settings
+
+Keep the current defaults.
+
+    BACKEND=sqlite
+    RETRIES=3
+
+Reviewed-by: Ada
+```
+
+Words longer than the wrap margin are kept intact. `--wrap-width` also sets
+the alignment margin for charts and bubbles, and the wrapping width for lists,
+fields, callouts, and footers. Literal `--detail` and `--line` content stays
+unwrapped. Git may apply its normal commit-message cleanup after the wrapper
+supplies the message.
+
+## Lists
+
+Each `--list-item` adds an item. With no active list, the first item starts a
+numbered list. Use `--numlist` for a numbered list or `--bullets` for a bullet
+list; equivalently, use `--list=numbered` or `--list=bullets`.
+
+Starting a list inside an open list nests it. `--list-end` closes the current
+list and returns to its parent:
+
+```sh
+git-compose-commit \
+  --subject 'Refresh the cache safely' \
+  --numlist \
+  --list-item 'Write the new value' \
+  --bullets \
+  --list-item 'Keep readers on the previous generation' \
+  --list-end \
+  --list-item 'Advance the generation' --stdout
+```
+
+Output:
+
+```text
+Refresh the cache safely
+
+1. Write the new value
+  * Keep readers on the previous generation
+2. Advance the generation
+```
+
+List items wrap with continuation lines indented. You can omit `--list-end` at
+the end of the arguments or before another message section.
+
+For a checklist, repeat `--checklist-item` with `done:TEXT` for a ticked item,
+and `todo:TEXT` or plain `TEXT` for an open one:
+
+```sh
+cli-compose-text --checklist-item 'done:Schema' --checklist-item 'todo:Backfill'
+```
+
+Output:
+
+```text
+[x] Schema
+[ ] Backfill
+```
+
+`--bullet-char` chooses the bullet: `-`, `*` (the default) or `+`. With it,
+checklist items also get the bullet, so `--bullet-char=-` turns the checklist
+above into a markdown task list:
+
+```text
+- [x] Schema
+- [ ] Backfill
+```
+
+`bullet_char` in `~/.compose-commit.toml` sets the same default.
+
+## Tables
+
+Use `--table-head` to define comma-separated column headings. Add rows with
+`--table-row`, or pass several semicolon-separated rows to `--table-rows`. Write
+`\,` for a comma and `\;` for a semicolon inside a cell, as in
+`--table-row '1\,000,ok'`:
+
+```sh
+git-compose-commit \
+  --subject 'Record cache status' \
+  --table-head 'Name,State' \
+  --table-row 'cache,ready' \
+  --table-row 'worker,waiting' --stdout
+```
+
+The table section looks like this:
+
+```text
+Record cache status
+
++--------+---------+
+| Name   | State   |
++--------+---------+
+| cache  | ready   |
+| worker | waiting |
++--------+---------+
+```
+
+For several rows at once:
+
+```sh
+--table-rows='cache,ready;worker,waiting'
+```
+
+Each row must have the same number of cells as the header. Cells are trimmed
+and columns are sized to fit. These are simple delimiters, not full CSV:
+quoting and escaping within a cell are not supported.
+
+`--th` and `--tr` are shorter aliases for `--table-head` and `--table-row`.
+
+## Fields and callouts
+
+Use repeated `--field=KEY:VALUE` options for a compact aligned block. The
+value may contain colons; the first colon separates key from value. Keys and
+values must both be non-empty.
+
+```sh
+git-compose-commit \
+  --subject 'Document runtime settings' \
+  --field 'Backend:sqlite' \
+  --field 'Endpoint:https://example.test/api' \
+  --field 'Retries:3' --stdout
+```
+
+This renders as:
+
+```text
+Document runtime settings
+
+Backend : sqlite
+Endpoint: https://example.test/api
+Retries : 3
+```
+
+Use `--note` or `--warning` for labeled prose. Their continuation lines align
+with the start of the text:
+
+```sh
+git-compose-commit --subject 'Migration note' \
+  --note 'Existing config files remain compatible.' \
+  --warning 'The legacy index is removed.' --stdout
+```
+
+Output:
+
+```text
+Migration note
+
+Note: Existing config files remain compatible.
+
+Warning: The legacy index is removed.
+```
+
+The global `--wrap-width` option changes the default 72-column margin for
+wrapped content and alignment:
+
+```sh
+git-compose-commit --subject 'Wrap this paragraph' --wrap-width=30 \
+  --text 'This deliberately long sentence will wrap at the selected message margin.' \
+  --stdout
+```
+
+Output:
+
+```text
+Wrap this paragraph
+
+This deliberately long
+sentence will wrap at the
+selected message margin.
+```
+
+## Numbered footers
+
+Put a `[#N]` reference in a `--text` paragraph or `--line`, then define its
+text with `--footer-N`:
+
+```sh
+git-compose-commit \
+  --subject 'Validate cache updates' \
+  --text 'Publish the new generation only after validation [#1].' \
+  --footer-1 'Readers keep using the previous generation until then.' \
+  --stdout
+```
+
+The footer is appended to the message:
+
+```text
+Validate cache updates
+
+Publish the new generation only after validation [#1].
+
+[#1] Readers keep using the previous generation until then.
+```
+
+Footer options may appear before or after references. Footers are listed at
+the bottom in number order, with aligned labels and wrapped text. Missing
+footers, unreferenced footers, and duplicate definitions are errors.
+References inside backtick-delimited code spans are treated as literal text.
+Only `--text` and `--line` are scanned for references.
+
+## Markdown and POD output
+
+These options belong to `cli-compose-text` only; `git-compose-commit` rejects
+them with an error rather than passing them to Git.
+
+`--format=markdown` or `--format=pod` renders the same message options for a
+markdown file or a POD document. Plain output stays the default, and `format`
+in `~/.compose-commit.toml` changes it for `cli-compose-text`.
+
+```sh
+cli-compose-text --format=markdown --heading '2:Layer 1' \
+  --text 'Keep readers on the previous generation.' \
+  --bullets --list-item 'Validate' --list-item 'Publish' \
+  --code-lang sh --code 'make check'
+```
+
+Output:
+
+````text
+
+## ASCII bar charts
+
+Use `--hbar-chart` for bars extending to the right. Each data item is a
+`label:value` pair; `width=10` sets the longest bar to ten `#` characters:
+
+```sh
+git-compose-commit --subject 'Test coverage' \
+  --hbar-chart 'float=left;width=10;data=tests:10,docs:5,review:3' \
+  --stdout
+```
+
+Output:
+
+```text
+Test coverage
+
+tests  | ########## 10
+docs   | ##### 5
+review | ### 3
+```
+
+Use `--vbar-chart` for upright bars. `height=5` sets the tallest bar to five
+rows:
+
+```sh
+git-compose-commit --subject 'Test coverage' \
+  --vbar-chart 'float=left;height=5;data=tests:10,docs:5' --stdout
+```
+
+Output:
+
+```text
+Test coverage
+
+10 |   #
+   |   #
+   |   #     #
+   |   #     #
+   |   #     #
+ 0 +------------
+     tests docs
+```
+
+For either chart, use at least two comma-separated items with non-negative
+whole-number values. Pass a bare list such as
+`--hbar-chart='tests:10,docs:5'` when no settings are needed. With settings,
+separate clauses with semicolons and put the list after `data=`. `float` places
+the chart at the `left`, `center` (default), or `right` of the message margin.
+The default horizontal width is 24; the default vertical height is 6. Both
+sizes accept 1–256. Labels cannot contain commas or semicolons.
+
+## Sparklines and progress
+
+Use `--sparkline` for a compact series of finite numbers, including negative
+values. A bare list works, or use settings separated by semicolons:
+
+```sh
+cli-compose-text --sparkline 'float=left;label=Load;data=-2,0,2'
+```
+
+Output:
+
+```text
+Load: .+@
+```
+
+The output can also be used as a field or table cell with ordinary shell
+command substitution. This avoids introducing a separate interpolation syntax:
+
+```sh
+cli-compose-text --table-head 'Metric,Trend' \
+  --table-row "Load,$(cli-compose-text --sparkline 'float=left;data=-2,0,2')"
+```
+
+Output:
+
+```text
++--------+-------+
+| Metric | Trend |
++--------+-------+
+| Load   | .+@   |
++--------+-------+
+```
+
+Optional `min` and `max` set the scale, `endpoints=true` shows the first and
+last values, and `float` sets alignment. Values must fit the specified scale.
+Constant sequences use a middle level. If the line exceeds the message margin,
+reduce the number of values or increase `--wrap-width`.
+
+`--progress` accepts a percentage or fraction, with optional `label`, `width`,
+and `float` settings:
+
+```sh
+cli-compose-text --progress 'float=left;label=Migration;width=5;value=2/5'
+```
+
+Output:
+
+```text
+Migration: [##...] 40%
+```
+
+`--charset=unicode` selects Unicode borders and blocks for tables, bar charts,
+flow charts, sparklines, progress bars, banners, and boxed badges.
+The default is ASCII; no terminal detection is performed.
+
+## ASCII flow charts
+
+Use `--hflow-chart` for a straight chain of boxes from left to right:
+
+```sh
+git-compose-commit --subject 'Release flow' \
+  --hflow-chart 'float=left;data=Parse,Validate,Commit' --stdout
+```
+
+Output:
+
+```text
+Release flow
+
++----------+     +----------+     +----------+
+|  Parse   | --> | Validate | --> |  Commit  |
++----------+     +----------+     +----------+
+```
+
+Use `--vflow-chart` to stack the boxes:
+
+```sh
+git-compose-commit --subject 'Release flow' \
+  --vflow-chart 'float=left;data=Input,Transform,Output' --stdout
+```
+
+Output:
+
+```text
+Release flow
+
++-----------+
+|   Input   |
++-----------+
+      |
+      v
++-----------+
+| Transform |
++-----------+
+      |
+      v
++-----------+
+|  Output   |
++-----------+
+```
+
+Both options need at least two comma-separated labels. Pass labels directly
+when no settings are needed, as in `--vflow-chart='Input,Output'`. With
+settings, separate clauses with semicolons and use `data=` for the labels.
+`float=left|center|right` places the diagram in the message margin; the
+default is `center`. Labels stay on one line and boxes share a width.
+
+## Branching flowcharts
+
+When the path splits, use `--flow-chart`. Give each shape a short ID, then
+connect the IDs with `--flow-edge`. This example sends valid input one way and
+invalid input another:
+
+```sh
+git-compose-commit \
+  --subject 'Choose a path' \
+  --flow-chart 'direction=vertical;float=left' \
+  --flow-terminal='start:Start' \
+  --flow-decision='valid:Valid?' \
+  --flow-node='save:Save' \
+  --flow-node='reject:Reject' \
+  --flow-edge='start -> valid' \
+  --flow-edge='valid -> save [label="yes"]' \
+  --flow-edge='valid -> reject [label="no"]' \
+  --stdout
+```
+
+Output:
+
+```text
+Choose a path
+
+         (-------)
+         ( Start )
+         (-------)
+             |
+             |
+             |
+             |
+             v
+        /--------\
+        | Valid? |
+        \--------/
+             |
+    +--------+--------+
+    | yes             | no
+    |                 |
+    v                 v
++------+         +--------+
+| Save |         | Reject |
++------+         +--------+
+```
+
+The pieces are:
+
+| Option | Draws or does |
+| --- | --- |
+| `--flow-chart` | Starts the diagram and sets its direction and placement. |
+| `--flow-node ID:TEXT` | Adds a box. |
+| `--flow-decision ID:TEXT` | Adds a decision shape. |
+| `--flow-terminal ID:TEXT` | Adds a rounded start or end shape. |
+| `--flow-edge 'FROM -> TO'` | Connects two shapes. Add `[label="yes"]` when the arrow needs a label. |
+
+Use `direction=horizontal` to run the diagram from left to right, or
+`direction=vertical` (the default) for top to bottom. `float=left|center|right`
+places the diagram within the message margin; the default is `center`.
+`nodesep=N` and `ranksep=N` adjust spacing. Their defaults are 0.8 and 1.0,
+and both accept numbers greater than zero through 10.
+
+IDs begin with a letter or underscore, followed by letters, digits, or
+underscores. You need at least two nodes and one edge. You can write a chain
+as `A -> B -> C`, and add more nodes and edges by repeating the options. The
+next non-flowchart message option ends the diagram. Graphs cannot be nested.
+
+This feature needs Graphviz's `dot` command. The tool asks Graphviz for node
+order, then lays out ordinary forward arrows itself. For links that skip a
+level or point backwards, it uses Graphviz's positions; those diagrams may
+look different across Graphviz versions. It builds DOT internally, so the
+options accept the forms shown here rather than arbitrary DOT source.
+
+## Visual headings and badges
+
+`--banner` adds a heading. It accepts bare text or `text=`, `style=`,
+`width=`, and `float=` settings. Styles are `plain`, `box`, `double`, `heavy`,
+and `retro`. `--badges` accepts comma-separated labels, with optional
+`style=plain|boxed` and `float=`. These are message sections, so neither
+changes the commit subject.
+
+`--stamp` adds compact named artwork. Choose `approved`, `warning`, `tests`,
+`achievement`, `bug`, `rip`, `deprecated`, or `performance`; use `name=`,
+optional `label=`, and `float=` to customize its caption and placement.
+
+```sh
+cli-compose-text --banner 'text=RELEASE;style=box;width=11;float=left' \
+  --badges 'labels=TESTED,READY;float=left'
+```
+
+Output:
+
+```text
++---------+
+| RELEASE |
++---------+
+
+[ TESTED ] [ READY ]
+```
+
+## Speech and thought bubbles
+
+Use `--bubble` to draw a phrase with an ASCII speaker avatar. The phrase may
+contain spaces; separate clauses with semicolons.
+
+For a surprise, pass the phrase on its own:
+
+```sh
+git-compose-commit --subject 'A quick note' --bubble 'Hello there!' --stdout
+```
+
+The speaker and other choices follow your configured defaults, or are chosen
+randomly when not configured. The speaker is below the bubble by default.
+The entire value is treated as text unless it starts with a recognized clause
+such as `phrase=` or `speaker=`. For explicit settings, use clauses:
+
+For a speech bubble above the cat:
+
+```sh
+git-compose-commit --subject 'A quick note' \
+  --bubble 'speaker=cat;style=speech;phrase=Hi;speaker-side=below;bubble-side=center;float=left' \
+  --stdout
+```
+
+Output:
+
+```text
+A quick note
+
+ .--.
+( Hi )
+ '--'
+   \
+ /\_/\
+( o.o )
+ > ^ <
+```
+
+The cat cannot review the patch, sadly.
+
+`--fortune=1` through `--fortune=6` selects an original programming joke and
+puts it in a bubble. `--fortune=random` chooses one using the same random seed
+as the bubble speaker and placement. Fortunes are entirely optional.
+
+For a thought bubble, the tail becomes a trail of little circles. The stick
+figure looks suitably contemplative:
+
+```sh
+git-compose-commit --subject 'Consider the change' \
+  --bubble 'speaker=stick-figure;style=thought;phrase=Maybe;speaker-side=below;bubble-side=center;float=left' \
+  --stdout
+```
+
+Output:
+
+```text
+Consider the change
+
+( Maybe )
+    O
+    o
+    .
+    O
+   /|\
+   / \
+```
+
+Choose `speaker=cat`, `dog`, `stick-figure`, `cow`, `robot`, `owl`, `dragon`,
+`penguin`, `duck` (also `rubber-duck`), or `ghost`. The style
+may be `voice` (also `speech`) or `thought`. `speaker-side=left|right` puts the
+avatar beside the bubble; `below` (the default) places it underneath. For an
+avatar below, `bubble-side=left|center|right` positions the bubble relative
+to it, with the speaker toward the opposite edge. `float` aligns the entire
+composition within the message and accepts `left`, `center`, or `right`.
+Other omitted bubble settings are chosen randomly unless configured in
+`~/.compose-commit.toml`; specify settings to choose their exact values.
+Phrases wrap to fit the message margin. Above the speaker, speech bubbles use
+one `\` or `/` pointer aimed at the speaker's head; thought bubbles use dots.
+
+Use `--rand-seed=N` to control all random choices made by the tool, including
+bubble defaults. The same seed and arguments produce the same output when the
+configuration and program version are also unchanged; without a seed, choices
+vary between runs. Adding speakers can change the result of an existing seed
+across versions. Specify the speaker and placement explicitly when the exact
+artwork needs to remain stable across upgrades.
+
+## User defaults
+
+`~/.compose-commit.toml` sets defaults, which command-line options override. It
+holds one `name = value` line per setting, all optional. Blank lines and `#`
+comments are allowed; an unknown name or bad value is an error.
+
+| Setting | Sets | Example |
+| --- | --- | --- |
+| `wrap_width` | The margin text is wrapped to | `68` |
+| `format` | The format `cli-compose-text` writes | `"markdown"` |
+| `bullet_char` | The bullet for lists | `"-"` |
+| `rand_seed` | The seed for random choices | `123` |
+| `bubble_speaker` | Who says a bubble | `"cat"` |
+| `bubble_style` | Speech or thought | `"thought"` |
+| `bubble_speaker_side` | Whether the speaker is above or below | `"below"` |
+| `bubble_side` | Where the bubble sits beside the speaker | `"center"` |
+| `bubble_float` | Where the whole drawing sits | `"center"` |
+
+Bubble settings take the values `--bubble` does. Choices left unset are random,
+except that the speaker sits below the bubble.
+
+## Option aliases
+
+The examples use the unprefixed option names. For scripts that must avoid
+collisions with future Git options, add `compose-` after the leading dashes:
+for example, `--subject` becomes `--compose-subject` and `--table-row` becomes
+`--compose-table-row`. Both forms are accepted. `--th` and `--tr` are also
+available as shorter table aliases.

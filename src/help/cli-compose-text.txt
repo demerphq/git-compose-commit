@@ -10,14 +10,15 @@ Commands:
   sub         Replace FIND with WITH in every file git tracks
   batch       Apply several edits and substitutions to a file in one write
   reflow      Rewrap paragraphs and list items
-  check       Report lines past the margin
+  check       Report overlong lines, broken links and stale contents lists
   refresh     Update include regions and tables of contents
   extract     Print the code blocks of markdown and POD files
 
 Run cli-compose-text COMMAND --help for a command's options. The file
-commands share one page, also shown by --help=documents. Message options are
-described by --help=formats and --help=TOPIC; git-compose-commit --help has
-the complete guide. Use git-compose-commit to create a commit.
+commands share one page, also shown by --help=documents. For writing new text,
+--help=TOPIC takes message, formats, output, tables, lists, footers, charts,
+flowcharts, visuals, bubbles or examples. Use git-compose-commit to create a
+commit.
 
 Examples:
   cli-compose-text compose --text 'Update readers.' --output NOTE.txt
