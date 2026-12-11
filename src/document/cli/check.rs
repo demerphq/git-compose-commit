@@ -96,6 +96,7 @@ pub(super) fn markdown_problems(doc: &Doc, path: &std::path::Path) -> Vec<String
         ));
     }
     problems.extend(hidden_text(doc));
+    problems.extend(unclosed_fences(doc));
     let label = |text: &str| normalize_label(text);
     let broken = RefCell::new(Vec::new());
     let callback = |link: pulldown_cmark::BrokenLink<'_>| {
@@ -454,3 +455,33 @@ const INLINE_TAGS: &[&str] = &[
     "style", "sub", "summary", "sup", "svg", "template", "textarea", "time", "track", "tt", "u",
     "var", "video", "wbr",
 ];
+
+/// Code blocks whose closing fence is missing, which show everything up to
+/// the end of the file, or of the list item or quote around them, as code.
+fn unclosed_fences(doc: &Doc) -> Vec<String> {
+    use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+    Parser::new_ext(&doc.src, markdown::options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) = event else {
+                return None;
+            };
+            let block = doc.src[range.clone()].trim_end();
+            let mark = block.chars().next()?;
+            let width = block.chars().take_while(|&ch| ch == mark).count();
+            let last = block
+                .lines()
+                .skip(1)
+                .last()
+                .unwrap_or("")
+                .trim_matches(|ch: char| ch.is_whitespace() || ch == '>');
+            let closed = last.chars().count() >= width && last.chars().all(|ch| ch == mark);
+            (!closed).then(|| {
+                format!(
+                    "{}: the code block starting here is never closed",
+                    doc.line_of(range.start)
+                )
+            })
+        })
+        .collect()
+}

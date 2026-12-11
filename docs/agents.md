@@ -14,7 +14,7 @@ Skills do not give an agent permission to commit.
 
 ## Synchronize skill directories
 
-For Claude Code, in every project you work on:
+For Claude Code, run this once; it covers all your projects:
 
 ```sh
 mkdir -p ~/.claude
@@ -53,7 +53,8 @@ interrupted, it may leave a `.clias-update` directory; earlier copies are in its
 ## Remove retired skills
 
 Version 0.6.0 replaced twelve skills with three. Upgrading does not delete the
-old ones, and they compete with the new ones, so remove them once:
+old ones, and they compete with the new ones. Remove them once from each place
+you installed them, changing the directory on the first line to match:
 
 ```sh
 cd ~/.claude/skills &&

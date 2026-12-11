@@ -21,7 +21,8 @@ repository's conventions over anything here.
      --line 'Fixes: #123' --stdout
    ```
 
-3. Run it again without `--stdout`. This commits.
+3. Run it again without `--stdout`. This commits. Add Git's own options here,
+   not to the preview, which refuses them.
 
 | To add | Use |
 |---|---|
@@ -32,7 +33,7 @@ repository's conventions over anything here.
 | A list | `--bullets` or `--numlist`, then `--list-item TEXT` |
 | A table | `--table-head 'A,B' --table-row '1,2'` |
 
-Git's own options, such as `--all`, `--amend` and `-- PATH`, work as usual.
-Do not add `-m` or `--file`, which conflict with the message. `--help=TOPIC` has
-the rest; the topics include message, lists, tables and footers. Leave charts,
-banners and talking animals out unless they were asked for.
+Git's own options include `--all`, `--amend` and `-- PATH`. Do not add `-m` or
+`--file`, which conflict with the message. `--help=TOPIC` has the rest; the
+topics include message, lists, tables and footers. Leave charts, banners and
+talking animals out unless they were asked for.

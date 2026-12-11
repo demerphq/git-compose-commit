@@ -2,7 +2,8 @@
 
 `cli-compose-text` changes existing markdown, POD, plain text and source files.
 It changes only what you select and copies every other byte through, so a
-one-item change makes a one-item diff. A command that fails writes nothing.
+one-item change makes a one-item diff. Permissions, line endings and the final
+newline stay as they were. A command that fails writes nothing.
 
 Add `--diff` to any change to see it without making it, or `--stdout` to print
 the changed file instead.

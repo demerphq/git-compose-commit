@@ -15,7 +15,7 @@ as it was, and if the name is missing or matches twice, nothing is written.
 
 ```sh
 cli-compose-text edit TODO.md --at 'item:Book the venue' --done
-cli-compose-text edit TODO.md --at 'heading:Party' --append --list-item 'Order cake'
+cli-compose-text edit TODO.md --at 'item:Book the venue' --after --list-item 'Order cake'
 cli-compose-text substitute notes.md --find 'old phrase' --with 'new phrase' --reflow
 cli-compose-text sub OldName NewName --word
 ```

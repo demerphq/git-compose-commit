@@ -38,6 +38,14 @@ Fixes: #123
 - [Fields and callouts](#fields-and-callouts)
 - [Numbered footers](#numbered-footers)
 - [Markdown and POD output](#markdown-and-pod-output)
+- [ASCII bar charts](#ascii-bar-charts)
+- [Sparklines and progress](#sparklines-and-progress)
+- [ASCII flow charts](#ascii-flow-charts)
+- [Branching flowcharts](#branching-flowcharts)
+- [Visual headings and badges](#visual-headings-and-badges)
+- [Speech and thought bubbles](#speech-and-thought-bubbles)
+- [User defaults](#user-defaults)
+- [Option aliases](#option-aliases)
 
 <!-- /toc -->
 
@@ -354,6 +362,40 @@ cli-compose-text --format=markdown --heading '2:Layer 1' \
 Output:
 
 ````text
+## Layer 1
+
+Keep readers on the previous generation.
+
+- Validate
+- Publish
+
+```sh
+make check
+```
+````
+
+- `--heading LEVEL:TEXT` adds a heading from level 1 to 6. Plain and
+  markdown output write `## TEXT`; POD writes `=head2 TEXT`.
+- `--code TEXT` and `--code-file PATH` add code that is neither wrapped nor
+  indented. `--code-file -` reads stdin. A preceding `--code-lang LANG` sets
+  the fence language. The fence is longer than any run of backticks in the
+  code. POD indents code as a verbatim block.
+- `--wrap-width 0` turns wrapping off. GitHub shows line breaks in pull request
+  descriptions and comments as written, so text for them should not be wrapped.
+
+Markdown output uses `-` bullets, nests lists under their parent item's text,
+writes checklists as task lists, tables as pipe tables and footers as `[^N]`
+footnotes, and fences charts, bubbles and other drawings as `text`. POD output
+uses `=over` and `=item` lists, `B<Note:>` callouts and verbatim blocks for
+tables and drawings. Text is not escaped: write `` `code` `` or `C<code>`
+yourself.
+
+Wrapping keeps code spans, links and POD formatting codes such as
+`C<< $x->{y} >>` on one line. It never starts a line with text the format would
+read as markup: `-`, `1.`, `#` or `>` in markdown, or `=` in POD. Commit
+messages get only the comment rule: no line starts with `#`, or with the
+prefix set by Git's `core.commentString` or `core.commentChar`, since Git may
+strip such a line from the message.
 
 ## ASCII bar charts
 
@@ -713,7 +755,7 @@ comments are allowed; an unknown name or bad value is an error.
 | `rand_seed` | The seed for random choices | `123` |
 | `bubble_speaker` | Who says a bubble | `"cat"` |
 | `bubble_style` | Speech or thought | `"thought"` |
-| `bubble_speaker_side` | Whether the speaker is above or below | `"below"` |
+| `bubble_speaker_side` | Where the speaker is, `below`, `left` or `right` | `"below"` |
 | `bubble_side` | Where the bubble sits beside the speaker | `"center"` |
 | `bubble_float` | Where the whole drawing sits | `"center"` |
 

@@ -18,7 +18,7 @@ The test suite includes:
 - `src/document/tests.rs` tests the markdown and POD block model. It also
   rewraps the repository's own markdown at several widths and checks that the
   rendered HTML does not change.
-- `tests/documents.rs` runs `edit`, `check` and `reflow` on temporary files.
+- `tests/documents.rs` runs the editing commands on temporary files.
 - `tests/end_to_end.rs` runs the executable in temporary Git repositories
   and checks the resulting commits.
 - `tests/fixtures/` has readable argument-and-output examples. Each line

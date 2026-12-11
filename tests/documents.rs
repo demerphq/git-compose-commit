@@ -3154,3 +3154,22 @@ fn unknown_help_topics_list_the_tools_own() {
     assert!(tables.contains("cli-compose-text - tables"), "{tables}");
     assert!(dir.ok(&["--help"]).contains("flowcharts, visuals"));
 }
+
+#[test]
+fn check_reports_a_code_block_never_closed() {
+    let dir = Scratch::new();
+    dir.write(
+        "ok.md",
+        "```\na\n```\n\n> ~~~sh\n> b\n> ~~~~\n\n- c\n\n  ```\n  d\n  ```\n\n```\n```\n",
+    );
+    assert_eq!(dir.ok(&["check", "ok.md"]), "");
+    dir.write("bad.md", "# T\n\n````text\n```sh\na\n```\n\n## Lost\n");
+    let checked = dir.run(&["check", "bad.md"]);
+    assert_eq!(checked.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&checked.stdout),
+        "bad.md:3: the code block starting here is never closed\n"
+    );
+    dir.write("alone.md", "```");
+    assert!(!dir.run(&["check", "alone.md"]).status.success());
+}

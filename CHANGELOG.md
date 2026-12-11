@@ -6,6 +6,7 @@
   and the new `cli-edit-text`. If you installed the old ones, see
   [removing retired skills](docs/agents.md#remove-retired-skills).
 - The reference is now separate guides to editing, writing and installing.
+- `check` reports code blocks that are never closed.
 - `check` notes comments and unknown tags in markdown text, which do not show
   when it is rendered.
 - `cli-compose-text --help` lists its help topics.
