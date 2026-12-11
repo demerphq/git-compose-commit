@@ -17,6 +17,7 @@ mod lock;
 mod reflow;
 mod substitute;
 mod tables_toc;
+mod tasks;
 use batch::*;
 #[cfg(test)]
 pub(super) use check::check_doc;
@@ -29,6 +30,7 @@ use reflow::*;
 pub(super) use reflow::{reflow_candidates, reflow_splices};
 use substitute::*;
 use tables_toc::*;
+use tasks::*;
 
 use super::{
     apply, comments, editorconfig, labels, markdown, names_a_line_only, unified_diff, whole_lines,
@@ -56,6 +58,11 @@ pub(crate) const SUBCOMMANDS: &[&str] = &[
     "batch",
     "refresh",
     "extract",
+    "claim",
+    "unclaim",
+    "done",
+    "add",
+    "note",
 ];
 
 pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> {
@@ -72,6 +79,11 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> 
         "sub" => sub(args),
         "refresh" => refresh(args),
         "extract" => extract(args),
+        "claim" => claim(args),
+        "unclaim" => unclaim(args),
+        "done" => done(args),
+        "add" => add(args),
+        "note" => note_command(args),
         _ => unreachable!(),
     }
 }
@@ -90,6 +102,7 @@ fn subcommand_help(command: &str) -> String {
         "reflow" => &["REFLOW", "SELECTORS"],
         "refresh" => &["REFRESH"],
         "extract" => &["EXTRACT", "SELECTORS"],
+        "claim" | "unclaim" | "done" | "add" | "note" => &["TASKS AND NOTES"],
         _ => return guide.to_owned(),
     };
     let mut opening = String::new();

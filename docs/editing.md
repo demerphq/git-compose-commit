@@ -230,27 +230,29 @@ file, reads it, changes it and writes it before the next begins, so no change
 is lost. A command waits up to 30 seconds for its turn. `--stdout`, `--diff`,
 `check` and other commands that only read do not wait.
 
-So workers can share a checklist. To stop two of them doing the same task, have
-each claim it first, by changing the unticked item to name the worker:
+So workers can share a checklist or a file of notes:
 
-```sh
-cli-compose-text substitute TODO.md --at 'item:Build' --find '[ ] Build' \
-  --with '[ ] (worker-1) Build'
-```
+| To                                    | Run                                          |
+|---------------------------------------|----------------------------------------------|
+| Take the next free task, and print it | `claim TODO.md --as NAME`                    |
+| Take a particular task                | `claim TODO.md 'Build' --as NAME`            |
+| Give it back                          | `unclaim TODO.md 'Build' --as NAME`          |
+| Tick it off                           | `done TODO.md 'Build'`                       |
+| Add a task                            | `add TODO.md 'Build'`                        |
+| Add a note                            | `note TODO.md 'The build is broken'`         |
+| Add a note to a task or section       | `note TODO.md 'Try again' --at 'item:Build'` |
 
-The first worker's command succeeds. The second finds no unclaimed item, exits
-with status 2 and changes nothing. When the work is done:
+A task is a list item with a checkbox, and `'Build'` is the start of its text,
+or any text no other task has. Only one worker can claim a task. The exit status
+is 2 when the one you name is taken or done, and 1 when none is free.
 
-```sh
-cli-compose-text edit TODO.md --at 'item:(worker-1) Build' --done
-```
+Other commands take turns too. Name items by their text, not by line or
+position, which other workers' changes can move. Programs that do not use the
+lock, such as text editors, can still overwrite a change. A command that notices
+one has changed the file stops and asks you to try again.
 
-Name items by their text, not by line or position, which other workers'
-changes can move. Programs that do not use the lock, such as text editors, can
-still overwrite a change. A command that notices one has changed the file stops
-and asks you to try again.
-
-Locking needs version 0.6.0 or later, for every process that edits the file.
+Locking needs version 0.6.0 or later, for every process that edits the file. The
+commands above need 0.6.1.
 
 ## Rewrap prose and comments
 

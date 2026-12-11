@@ -581,3 +581,7 @@ Not planned: reformatting a whole file as mdformat or prettier do, since cct
 changes only what was asked and keeps diffs small; spell checking and smart
 quotes, which other tools do well; footnote renumbering, which our documents
 rarely need.
+
+## Other kinds of text file
+
+- [ ] Consider which other text formats the editing commands should understand.

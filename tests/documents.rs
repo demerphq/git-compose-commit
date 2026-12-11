@@ -2001,7 +2001,7 @@ fn shell_words(command: &str) -> Vec<String> {
 /// COMMON TASKS, two to a line where they are set apart; in markdown, each
 /// code span of the index table that is a whole command.
 fn indexed_commands(source: &str, markdown: bool) -> Vec<String> {
-    const COMMANDS: [&str; 8] = [
+    const COMMANDS: [&str; 12] = [
         "edit ",
         "substitute ",
         "sub ",
@@ -2010,6 +2010,10 @@ fn indexed_commands(source: &str, markdown: bool) -> Vec<String> {
         "reflow ",
         "refresh ",
         "extract ",
+        "claim ",
+        "done ",
+        "add ",
+        "note ",
     ];
     let is_command = |text: &str| COMMANDS.iter().any(|name| text.starts_with(name));
     let mut found = Vec::new();
@@ -3594,4 +3598,131 @@ fn a_command_waits_for_the_lock_and_sees_what_was_written() {
     drop(held);
     assert!(child.wait_with_output().unwrap().status.success());
     assert_eq!(dir.read("a.md"), "- [ ] one\n- [x] two\n");
+}
+
+#[test]
+fn tasks_are_claimed_done_and_given_back() {
+    let dir = Scratch::new();
+    dir.write("a.md", "# T\n\n- [x] T1: Plan\n- [ ] T2: Build\n  - T3: a detail\n- [ ] T3: Test\n- [ ] T30: Ship\n");
+    assert_eq!(dir.ok(&["claim", "a.md", "--as", "codex"]), "T2: Build\n");
+    assert_eq!(
+        dir.ok(&["claim", "a.md", "T2", "--as", "codex"]),
+        "T2: Build\n"
+    );
+    assert!(dir
+        .fails(&["claim", "a.md", "T2", "--as", "claude"])
+        .contains("already claimed by codex"));
+    assert!(dir
+        .fails(&["claim", "a.md", "T1", "--as", "claude"])
+        .contains("already done"));
+    assert!(dir
+        .fails(&["claim", "a.md", "T9", "--as", "claude"])
+        .contains("T30: Ship"));
+    assert!(dir.fails(&["claim", "a.md"]).contains("--as NAME"));
+    assert_eq!(
+        dir.ok(&["claim", "a.md", "T3", "--as", "claude"]),
+        "T3: Test\n"
+    );
+    assert!(dir
+        .fails(&["done", "a.md", "T3", "--as", "codex"])
+        .contains("claimed by claude"));
+    assert!(dir
+        .fails(&["unclaim", "a.md", "T3", "--as", "codex"])
+        .contains("claimed by claude"));
+    dir.ok(&["unclaim", "a.md", "T3", "--as", "claude"]);
+    dir.ok(&["done", "a.md", "T2", "--as", "codex"]);
+    dir.ok(&["done", "a.md", "T2"]);
+    assert_eq!(
+        dir.read("a.md"),
+        "# T\n\n- [x] T1: Plan\n- [x] (claimed by codex) T2: Build\n  - T3: a detail\n- [ ] T3: Test\n- [ ] T30: Ship\n"
+    );
+    dir.ok(&["done", "a.md", "T30"]);
+    dir.ok(&["done", "a.md", "Test"]);
+    assert_eq!(
+        dir.run(&["claim", "a.md", "--as", "x"]).status.code(),
+        Some(1)
+    );
+    dir.write("b.md", "No list.\n");
+    assert!(dir.fails(&["done", "b.md", "x"]).contains("no tasks"));
+}
+
+#[test]
+fn tasks_and_notes_are_added_where_they_belong() {
+    let dir = Scratch::new();
+    let added = |text: &str, args: &[&str]| {
+        dir.write("a.md", text);
+        let mut words = vec![args[0], "a.md"];
+        words.extend(&args[1..]);
+        dir.ok(&words);
+        let out = dir.read("a.md");
+        assert_eq!(dir.ok(&["check", "a.md"]), "");
+        out
+    };
+    assert_eq!(
+        added("- [ ] a\n\nEnd.\n", &["add", "b"]),
+        "- [ ] a\n- [ ] b\n\nEnd.\n"
+    );
+    assert_eq!(added("* [x] a\n", &["add", "b"]), "* [x] a\n* [ ] b\n");
+    assert_eq!(added("", &["add", "b"]), "- [ ] b\n");
+    assert_eq!(added("# T\n", &["add", "b"]), "# T\n\n- [ ] b\n");
+    assert_eq!(
+        added(
+            "# T\n\n- [ ] a\n\n# U\n\nText.\n",
+            &["add", "b", "--at", "heading:U"]
+        ),
+        "# T\n\n- [ ] a\n\n# U\n\nText.\n\n- [ ] b\n"
+    );
+    assert_eq!(added("Text.\n", &["note", "n"]), "Text.\n\n- n\n");
+    assert_eq!(
+        added("Text.\n\n- m\n", &["note", "n", "--as", "codex"]),
+        "Text.\n\n- m\n- codex: n\n"
+    );
+    assert_eq!(added("- [ ] a\n", &["note", "n"]), "- [ ] a\n\nn\n");
+    assert_eq!(
+        added("- [ ] a\n- [ ] b\n", &["note", "n", "--at", "item:a"]),
+        "- [ ] a\n  - n\n- [ ] b\n"
+    );
+    assert_eq!(
+        added(
+            "# N\n\n- m\n\n# U\n\nText.\n",
+            &["note", "n", "--at", "heading:N"]
+        ),
+        "# N\n\n- m\n- n\n\n# U\n\nText.\n"
+    );
+    assert_eq!(
+        added("Text.\n", &["note", "--", "--odd"]),
+        "Text.\n\n- --odd\n"
+    );
+    assert!(dir
+        .fails(&["note", "a.md", "two", "words"])
+        .contains("quote it"));
+}
+
+#[test]
+fn workers_share_out_every_task_once() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.md",
+        &(10..30)
+            .map(|i| format!("- [ ] t{i}\n"))
+            .collect::<String>(),
+    );
+    let commands: Vec<_> = (0..24)
+        .map(|i| words(&format!("claim|a.md|--as|w{i}")))
+        .collect();
+    let mut got: Vec<String> = run_together(&dir, &commands)
+        .iter()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|task| !task.is_empty())
+        .collect();
+    got.sort();
+    assert_eq!(got, (10..30).map(|i| format!("t{i}")).collect::<Vec<_>>());
+    let notes: Vec<_> = (0..20)
+        .map(|i| words(&format!("{}|a.md|text{i}", ["add", "note"][i % 2])))
+        .collect();
+    run_together(&dir, &notes);
+    let text = dir.read("a.md");
+    for i in 0..20 {
+        assert_eq!(text.matches(&format!("text{i}\n")).count(), 1, "{text}");
+    }
 }

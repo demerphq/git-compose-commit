@@ -1,5 +1,5 @@
 cli-compose-text edit, substitute, sub, batch, check, reflow, refresh,
-extract - change files and read their code
+extract, claim, unclaim, done, add, note - change files and read their code
 
 Usage: cli-compose-text edit FILE (--at SELECTOR | --lines A-B) ACTION
                              [OPTIONS] [CONTENT]
@@ -13,6 +13,11 @@ Usage: cli-compose-text edit FILE (--at SELECTOR | --lines A-B) ACTION
        cli-compose-text refresh [OPTIONS] FILE...
        cli-compose-text extract [--at SELECTOR] [--lang LANG] [--json]
                                 FILE...
+       cli-compose-text claim FILE [TASK] --as NAME
+       cli-compose-text unclaim FILE TASK --as NAME
+       cli-compose-text done FILE TASK [--as NAME]
+       cli-compose-text add FILE TASK [--at SELECTOR]
+       cli-compose-text note FILE TEXT [--at SELECTOR] [--as NAME]
 
 These commands change only the lines they are asked to change; every other
 byte of the file is copied through unchanged. A command that fails writes
@@ -47,6 +52,10 @@ COMMON TASKS
     edit TODO.md --at 'item:Recheck' --after --list-item 'Upload the archives'
     edit FILE --at 'heading:Old' --delete
     edit FILE --at 'item:Tag' --move-before 'item:Recheck'
+  Share a checklist or notes between processes:
+    claim TODO.md --as worker-1              claim TODO.md Recheck --as worker-1
+    done TODO.md Recheck
+    add TODO.md 'Upload the archives'        note TODO.md 'The build is broken'
   Replace exact lines, failing if they have moved:
     edit FILE --lines 7 --expect 'make test' --replace --raw 'New line.'
   Replace a phrase, even one wrapped across lines, and rewrap after:
@@ -373,6 +382,32 @@ EXTRACT
 
   Example:
     cli-compose-text extract README.md --at 'heading:Synopsis' --lang perl
+
+TASKS AND NOTES
+
+  Short commands for a checklist or notes that several processes share. They
+  take turns, so no change is lost. A task is a list item with a checkbox,
+  named by the start of its text, or any text only it has.
+
+  claim FILE [TASK] --as NAME
+                  Mark a task as NAME's and print it. Without TASK, take the
+                  first that is neither done nor claimed. The exit status is 2
+                  when the task is done or another's, and 1 when none is free.
+  unclaim FILE TASK --as NAME
+                  Give back a task NAME has claimed
+  done FILE TASK [--as NAME]
+                  Tick a task off. With --as, not if it is another's.
+  add FILE TASK [--at SELECTOR]
+                  Add a task to the end of the file's last checklist
+  note FILE TEXT [--at SELECTOR] [--as NAME]
+                  Add a note at the end of the file, under NAME if given
+
+  --at puts a task or note at the end of a section or list, or inside an item.
+
+  Examples:
+    cli-compose-text claim TODO.md --as worker-1
+    cli-compose-text done TODO.md T01
+    cli-compose-text note TODO.md 'Needs a newer compiler' --at 'item:T01'
 
 OPTIONS
 

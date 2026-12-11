@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New commands for sharing a checklist or notes: `claim`, `unclaim`, `done`,
+  `add` and `note`.
+
 ## 0.6.0
 
 - Commands editing the same file take turns, so several processes can safely

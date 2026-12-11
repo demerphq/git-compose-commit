@@ -1,6 +1,6 @@
 ---
 name: cli-edit-text
-description: Change or check existing files with cli-compose-text instead of sed, perl -i, scripts or hand edits. Use to tick a checkbox, edit a section, list item, table or line, find and replace in one file or a whole repository, rewrap prose or code comments, fix list numbering, check links, or keep a table of contents and code examples current. Works on markdown, POD, plain text and source.
+description: Change or check existing files with cli-compose-text instead of sed, perl -i, scripts or hand edits. Use to tick a checkbox, share a task list with other agents, edit a section, list item, table or line, find and replace in one file or a whole repository, rewrap prose or code comments, fix list numbering, check links, or keep a table of contents and code examples current. Works on markdown, POD, plain text and source.
 metadata:
   version: "1"
 ---
@@ -45,6 +45,18 @@ the whole guide; both match the installed version.
 | Rewrap every line past the margin                | `reflow FILE`                                                                                |
 <!-- ANCHOR_END: tasks -->
 
+## Share a checklist or notes
+
+Other agents can use the same file at once. Claim a task before starting it.
+
+- `claim TODO.md --as NAME` takes the next free task and prints it. Add its text
+  after the file to take that one. If it fails with status 2, another has it; 1
+  means none is left.
+- `done TODO.md 'TASK'` ticks it off. `unclaim TODO.md 'TASK' --as NAME` gives
+  it back.
+- `add TODO.md 'TEXT'` adds a task and `note TODO.md 'TEXT' --as NAME` a note.
+  `--at 'item:TASK'` puts a note under a task.
+
 ## Pick the target
 
 - `--at 'heading:Release/item:Recheck'` names a block by its text, or the start
@@ -69,10 +81,8 @@ the whole guide; both match the installed version.
   match in every tracked file, so add `--word` when the name is part of others.
 - `edit --replace` on a heading changes its title only. `--subtree` replaces the
   whole section.
-- Commands editing one file take turns, so processes can share a checklist. Name
-  items by text, not line. To claim one so no other worker takes it, run
-  `substitute TODO.md --at 'item:Build' --find '[ ] Build' --with '[ ] (NAME)
-  Build'`: if it fails, pick another item.
+- Commands editing one file take turns, so other processes may edit it too. Name
+  what you change by its text; line numbers may move.
 - The tool does not understand code structure. Select a function by `--lines`,
   or with `substitute --exact`.
 

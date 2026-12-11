@@ -14,6 +14,13 @@ Commands:
   refresh     Update include regions and tables of contents
   extract     Print the code blocks of markdown and POD files
 
+Tasks and notes, safe for several processes to use on one file at once:
+  claim       Take a task in a checklist, or the next one free
+  unclaim     Give a claimed task back
+  done        Tick a task off
+  add         Add a task
+  note        Add a note
+
 Run cli-compose-text COMMAND --help for a command's options. The file
 commands share one page, also shown by --help=documents. For writing new text,
 --help=TOPIC takes message, formats, output, tables, lists, footers, charts,
