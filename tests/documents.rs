@@ -2001,7 +2001,7 @@ fn shell_words(command: &str) -> Vec<String> {
 /// COMMON TASKS, two to a line where they are set apart; in markdown, each
 /// code span of the index table that is a whole command.
 fn indexed_commands(source: &str, markdown: bool) -> Vec<String> {
-    const COMMANDS: [&str; 12] = [
+    const COMMANDS: [&str; 14] = [
         "edit ",
         "substitute ",
         "sub ",
@@ -2014,6 +2014,8 @@ fn indexed_commands(source: &str, markdown: bool) -> Vec<String> {
         "done ",
         "add ",
         "note ",
+        "release ",
+        "log ",
     ];
     let is_command = |text: &str| COMMANDS.iter().any(|name| text.starts_with(name));
     let mut found = Vec::new();
@@ -2119,6 +2121,7 @@ fn every_indexed_task_command_runs() {
         let git = |args: &[&str]| {
             let status = Command::new("git")
                 .args(args)
+                .env("HOME", &dir.0)
                 .current_dir(&dir.0)
                 .stdout(std::process::Stdio::null())
                 .status()
@@ -3504,6 +3507,7 @@ fn run_together(dir: &Scratch, commands: &[Vec<String>]) -> Vec<Output> {
         .map(|args| {
             Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
                 .args(args)
+                .env("HOME", &dir.0)
                 .current_dir(&dir.0)
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
@@ -3774,4 +3778,248 @@ fn code_without_an_extension_is_not_rewrapped_as_prose() {
         dir.ok(&["reflow", name]);
         assert!(dir.read(name).lines().count() > 1, "{name}");
     }
+}
+
+#[test]
+fn changes_are_added_to_a_release() {
+    let dir = Scratch::new();
+    let added = |text: &str, args: &[&str]| {
+        dir.write("Changes", text);
+        let mut all = vec!["add", "Changes"];
+        all.extend(args);
+        dir.ok(&all);
+        dir.read("Changes")
+    };
+    let text =
+        "Revision history\n\n1.10 2020-01-01\n    * new\n\n1.1 2019-01-01\n    * old\n      more\n";
+    // The newest by default, or the one named.
+    assert_eq!(
+        added(text, &["fix"]),
+        text.replace("* new\n", "* new\n    * fix\n")
+    );
+    assert_eq!(
+        added(text, &["fix", "--at", "1.1"]),
+        format!("{text}    * fix\n")
+    );
+    // A release with none yet takes the shape of another.
+    let empty = text.replace("1.10 2020-01-01\n", "1.11 2020-02-02\n\n1.10 2020-01-01\n");
+    assert_eq!(
+        added(&empty, &["fix"]),
+        empty.replace("1.11 2020-02-02\n", "1.11 2020-02-02\n    * fix\n")
+    );
+    // Tabs are kept, and so is a layout with no blank lines.
+    assert_eq!(
+        added("1.2\n\t- b\n1.1\n\t- a\n", &["fix"]),
+        "1.2\n\t- b\n\t- fix\n1.1\n\t- a\n"
+    );
+    // A change in a group of them.
+    assert_eq!(
+        added(
+            "1.2\n  * Fixes\n    - b\n  * New\n    - c\n",
+            &["fix", "--at", "item:Fixes"]
+        ),
+        "1.2\n  * Fixes\n    - b\n    - fix\n  * New\n    - c\n"
+    );
+    dir.write(
+        "CHANGELOG.md",
+        "# Changes\n\n## [1.1] - 2020-01-01\n\n- a\n\n## [1.0]\n\n- z\n",
+    );
+    dir.ok(&["add", "CHANGELOG.md", "b"]);
+    assert!(dir.read("CHANGELOG.md").contains("- a\n- b\n\n## [1.0]"));
+}
+
+#[test]
+fn releases_are_started_like_the_last() {
+    let dir = Scratch::new();
+    let started = |name: &str, text: &str, version: &str| {
+        dir.write(name, text);
+        let out = Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
+            .args(["release", name, version])
+            .env("HOME", &dir.0)
+            .env("SOURCE_DATE_EPOCH", "1796860800") // 2026-12-10
+            .current_dir(&dir.0)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        dir.read(name)
+    };
+    let old = "1.10  2020-01-01 10:00:00+0900 (x)\n  - a\n\n\n1.09  2019-01-01\n  - b\n";
+    assert_eq!(
+        started("Changes", old, "1.11"),
+        format!("1.11  2026-12-10 (x)\n\n\n{old}")
+    );
+    assert_eq!(
+        started(
+            "Changes",
+            "1.2 2020/01/01\n- a\n1.1 2019/01/01\n- b\n",
+            "v1.3"
+        ),
+        "1.3 2026/12/10\n1.2 2020/01/01\n- a\n1.1 2019/01/01\n- b\n"
+    );
+    // Changes waiting for a release become it.
+    assert_eq!(
+        started(
+            "CHANGELOG.md",
+            "## Unreleased\n\n- b\n\n## 1.0.0\n\n- a\n",
+            "1.1.0"
+        ),
+        "## 1.1.0\n\n- b\n\n## 1.0.0\n\n- a\n"
+    );
+    // A rule goes over each.
+    assert_eq!(
+        started("Changes", "____\n2020-01-01  Release 6.04\n\n  - a\n\n____\n2019-01-01  Release 6.03\n", "6.05"),
+        "____\n2026-12-10  Release 6.05\n\n____\n2020-01-01  Release 6.04\n\n  - a\n\n____\n2019-01-01  Release 6.03\n"
+    );
+    for (old, new) in [
+        (
+            "1.1  Fri May 23 07:40:00 2014",
+            "1.2  Thu Dec 10 00:00:00 2026",
+        ),
+        (
+            "1.1  Mon Feb  7 08:50:48 2005",
+            "1.2  Thu Dec 10 00:00:00 2026",
+        ),
+        (
+            "1.1  Sun, 13 Mar 2016 18:45:00 -0400",
+            "1.2  Thu, 10 Dec 2026 00:00:00 +0000",
+        ),
+        (
+            "1.1: Thu Nov 30 23:34:29 EST 2000 by x",
+            "1.2: Thu Dec 10 00:00:00 UTC 2026 by x",
+        ),
+        ("1.1 11 April 2022", "1.2 10 December 2026"),
+        ("1.1 - 3rd January 2001", "1.2 - 10th December 2026"),
+        ("1.1 (Nov 2025)", "1.2 (Dec 2026)"),
+        (
+            "1.1 2023-03-06 13:50:03+01:00 Europe/Brussels",
+            "1.2 2026-12-10",
+        ),
+        ("1.1 (Mar 7 2014)", "1.2 (Dec 10 2026)"),
+    ] {
+        assert_eq!(
+            started("Changes", &format!("{old}\n  - a\n"), "1.2"),
+            format!("{new}\n\n{old}\n  - a\n")
+        );
+    }
+    let odd = "1.1  Mon, 1 Jun 2020 08:14 AM\n  - a\n";
+    dir.write("Changes", odd);
+    assert!(dir
+        .fails(&["release", "Changes", "1.2"])
+        .contains("whole heading"));
+    assert!(dir
+        .fails(&["release", "Changes", "1.1"])
+        .contains("already has"));
+    assert_eq!(
+        started("Changes", odd, "1.2  Tue, 2 Jun 2020"),
+        format!("1.2  Tue, 2 Jun 2020\n\n{odd}")
+    );
+    dir.write("Changes", "Stuff\n\nNothing.\n");
+    assert!(dir.fails(&["add", "Changes", "x"]).contains("--at"));
+    dir.write(
+        "Changes",
+        "2020-01-02 Me (1.1)\n  - a\n\n2019-01-01 Me (1.0)\n  - b\n",
+    );
+    assert!(dir
+        .fails(&["release", "Changes", "1.2"])
+        .contains("whole heading"));
+    dir.ok(&["add", "Changes", "x"]);
+    assert!(dir.read("Changes").contains("  - a\n  - x\n"));
+    dir.write("TODO", "");
+    dir.ok(&["add", "TODO", "x"]);
+    assert_eq!(dir.read("TODO"), "* [ ] x\n");
+    dir.ok(&["done", "TODO", "x"]);
+    dir.write("Changes", "Nothing.\n");
+    assert!(dir
+        .fails(&["release", "Changes", "1.2"])
+        .contains("no release headings"));
+}
+
+#[test]
+fn log_entries_are_added_and_shown() {
+    let dir = Scratch::new();
+    let log = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
+            .arg("log")
+            .arg("LOG.md")
+            .args(args)
+            .env("HOME", &dir.0)
+            .env("SOURCE_DATE_EPOCH", "1796860800")
+            .current_dir(&dir.0)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    dir.write("LOG.md", "# Log\n");
+    log(&["Started", "--as", "codex"]);
+    log(&["Plain"]);
+    assert_eq!(
+        dir.read("LOG.md"),
+        "# Log\n\n- 2026-12-10 00:00 UTC, codex: Started\n- 2026-12-10 00:00 UTC: Plain\n"
+    );
+    assert_eq!(log(&["--last", "1"]), "- 2026-12-10 00:00 UTC: Plain\n");
+    assert_eq!(
+        log(&["--as", "codex"]),
+        "- 2026-12-10 00:00 UTC, codex: Started\n"
+    );
+    // Sections, oldest or newest first, are followed.
+    dir.write(
+        "LOG.md",
+        "## 2026-01-01 a\n\nOne.\n\n## 2026-02-01 b\n\nTwo.\n",
+    );
+    log(&["Three.", "--as", "c"]);
+    assert_eq!(
+        dir.read("LOG.md"),
+        "## 2026-01-01 a\n\nOne.\n\n## 2026-02-01 b\n\nTwo.\n\n## 2026-12-10 00:00 UTC c\n\nThree.\n"
+    );
+    assert_eq!(
+        log(&["--last", "1"]),
+        "## 2026-12-10 00:00 UTC c\n\nThree.\n"
+    );
+    dir.write(
+        "LOG.md",
+        "# L\n\n## 2026-02-01\n\nTwo.\n\n## 2026-01-01\n\nOne.\n",
+    );
+    log(&["Three."]);
+    assert_eq!(
+        dir.read("LOG.md"),
+        "# L\n\n## 2026-12-10 00:00 UTC\n\nThree.\n\n## 2026-02-01\n\nTwo.\n\n## 2026-01-01\n\nOne.\n"
+    );
+    assert_eq!(log(&["--last", "1"]), "## 2026-12-10 00:00 UTC\n\nThree.\n");
+}
+
+#[test]
+fn plain_text_sections_can_be_edited() {
+    let dir = Scratch::new();
+    let text = "Tool\n====\n\nIntro.\n\nUse\n---\n\nRun it.\n\nMore\n----\n\nEnd.\n";
+    dir.write("README", text);
+    assert_eq!(
+        dir.ok(&["edit", "README", "--at", "heading:Use", "--show"]),
+        "Use\n---\n\nRun it.\n"
+    );
+    dir.ok(&[
+        "edit",
+        "README",
+        "--at",
+        "heading:Use",
+        "--replace",
+        "--text",
+        "How to use",
+    ]);
+    assert!(dir
+        .read("README")
+        .contains("\nHow to use\n----------\n\nRun"));
+    dir.ok(&["edit", "README", "--at", "heading:More", "--delete"]);
+    assert!(dir.read("README").ends_with("Run it.\n"));
+    assert!(dir
+        .fails(&["edit", "README", "--at", "heading:How", "--promote"])
+        .contains("cannot be changed"));
 }

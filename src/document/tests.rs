@@ -402,7 +402,7 @@ fn plain_reads_indented_bullets_as_items() {
         shown(&doc, "item:builds under"),
         "  * Fix builds under 5.8.9\n"
     );
-    assert_eq!(shown(&doc, "para:7.011"), "7.011\n");
+    assert!(shown(&doc, "heading:7.011").starts_with("7.011\n    * Fix Snappy"));
     // The boxed banner is left alone, so its lines are not items.
     assert!(doc.resolve("item:Upgrade the readers").is_err());
     assert!(doc.resolve("item:not an item").is_err());
@@ -430,4 +430,55 @@ fn line_of_counts_lines_from_one() {
         [0, 1, 2, 4, 5, 6, 7].map(|offset| doc.line_of(offset)),
         [1, 1, 2, 2, 3, 4, 4]
     );
+}
+
+#[test]
+fn plain_text_headings_are_found() {
+    let headings = |src: &str| -> Vec<String> {
+        Doc::parse_plain(src.to_owned())
+            .blocks
+            .iter()
+            .filter_map(|block| match block.kind {
+                Kind::Heading(level) => Some(format!("{level} {}", block.text)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        headings("Title\n=====\n\nText.\n\nPart\n----\n\nMore.\n\nLast\n====\n"),
+        ["1 Title", "2 Part", "1 Last"]
+    );
+    assert_eq!(headings("*****\nTitle\n*****\n\nText.\n"), ["1 Title"]);
+    assert_eq!(
+        headings("NAME\n    tool - does it\n\nSEE ALSO\n\nOther.\n"),
+        ["1 NAME", "1 SEE ALSO"]
+    );
+    assert_eq!(
+        headings("1. Intro\n\nText.\n\n1.1 Scope\n\nText.\n\n2. Use\n\nText.\n"),
+        ["1 1. Intro", "2 1.1 Scope", "1 2. Use"]
+    );
+    assert_eq!(
+        headings("Revision history\n\n1.1 2020-01-01\n- a\n1.0 2019-01-01\n- b\n\n0.9\n  - c\n"),
+        ["1 1.1 2020-01-01", "1 1.0 2019-01-01", "1 0.9"]
+    );
+    assert_eq!(
+        headings(
+            "_______\n2012-02-18  Release 6.04\n\nText.\n\n_______\n2012-02-11  Release 6.03\n"
+        ),
+        ["1 2012-02-18 Release 6.04", "1 2012-02-11 Release 6.03"]
+    );
+    // None of these is a heading.
+    for src in [
+        "1. First thing\n\n2. Second thing\n",
+        "Name  Value\n-----------\na     b\n",
+        "Some text that ends.\n---\n\nMore.\n",
+        "STOP! DO NOT DO IT.\n\nText.\n",
+        "Text about\n5.38.0 (the best)\nand more.\n",
+        "FOO_BAR=1\n\nText.\n",
+        "YES\nit is text\n",
+        "- AN ITEM\n\nText.\n",
+        "    INDENTED\n\nText.\n",
+    ] {
+        assert_eq!(headings(src), Vec::<String>::new(), "{src}");
+    }
 }

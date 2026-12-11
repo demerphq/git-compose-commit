@@ -14,6 +14,7 @@ mod extract;
 mod include;
 mod lists;
 mod lock;
+mod log;
 mod reflow;
 mod substitute;
 mod tables_toc;
@@ -26,6 +27,7 @@ use convert::*;
 use extract::*;
 use include::*;
 use lists::*;
+use log::*;
 use reflow::*;
 pub(super) use reflow::{reflow_candidates, reflow_splices};
 use substitute::*;
@@ -63,6 +65,8 @@ pub(crate) const SUBCOMMANDS: &[&str] = &[
     "done",
     "add",
     "note",
+    "release",
+    "log",
 ];
 
 pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> {
@@ -84,6 +88,8 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> 
         "done" => done(args),
         "add" => add(args),
         "note" => note_command(args),
+        "release" => release(args),
+        "log" => log(args),
         _ => unreachable!(),
     }
 }
@@ -102,7 +108,7 @@ fn subcommand_help(command: &str) -> String {
         "reflow" => &["REFLOW", "SELECTORS"],
         "refresh" => &["REFRESH"],
         "extract" => &["EXTRACT", "SELECTORS"],
-        "claim" | "unclaim" | "done" | "add" | "note" => &["TASKS AND NOTES"],
+        "claim" | "unclaim" | "done" | "add" | "note" | "release" | "log" => &["TASKS AND NOTES"],
         _ => return guide.to_owned(),
     };
     let mut opening = String::new();
@@ -194,7 +200,18 @@ fn kind_by_name(file: &str, extension: String, src: &str) -> String {
     ];
     let prose = file.starts_with(|ch: char| ch.is_ascii_uppercase())
         || PROSE.iter().any(|word| lower.contains(word));
-    if prose { "" } else { "unknown" }.into()
+    let first = src.lines().find(|line| !line.trim().is_empty());
+    let pod = first.is_some_and(|line| {
+        ["=head1", "=pod", "=encoding"]
+            .iter()
+            .any(|word| line.starts_with(word))
+    });
+    match (pod, prose) {
+        (true, _) => "pod",
+        (_, true) => "",
+        _ => "unknown",
+    }
+    .into()
 }
 
 fn known_extension(extension: &str) -> bool {
@@ -2015,6 +2032,24 @@ fn sibling_items(
             DocFormat::Pod => pod_item(info.marker, number, group, ctx),
         });
     }
+    // Text under a marker set in with tabs is set in with them too.
+    let line_start = doc.src[..info.marker_offset]
+        .rfind('\n')
+        .map_or(0, |at| at + 1);
+    let lead = &doc.src[line_start..info.marker_offset];
+    if doc.format == DocFormat::Markdown && lead.contains('\t') && lead.trim().is_empty() {
+        let spaces = " ".repeat(info.indent);
+        for text in &mut rendered {
+            *text = text
+                .split('\n')
+                .map(|line| match line.strip_prefix(&spaces) {
+                    Some(rest) => format!("{lead}{rest}"),
+                    None => line.to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+    }
     let separator = if loose || doc.format == DocFormat::Pod {
         "\n\n"
     } else {
@@ -2226,6 +2261,12 @@ fn plan(
                 [Section::Heading(_, text)] | [Section::Text(text)] => text.clone(),
                 _ => return Err("--replace on a heading takes one --heading or --text; use --subtree to replace the whole section".into()),
             };
+            if doc.plain && !doc.src[block.own.clone()].trim_start().starts_with('#') {
+                return Ok(vec![Splice {
+                    range: block.own.clone(),
+                    text: plain_heading(doc, target, &super::normalize(&title)),
+                }]);
+            }
             let level = match sections.first() {
                 Some(Section::Heading(new_level, _)) => *new_level,
                 _ => level,
@@ -2283,6 +2324,25 @@ fn plan(
             ))
         }
     })
+}
+
+/// The lines of a plain-text heading with another title. Rules over or
+/// under it are made to fit.
+fn plain_heading(doc: &Doc, target: usize, title: &str) -> String {
+    doc.src[doc.blocks[target].own.clone()]
+        .lines()
+        .map(|line| {
+            let text = line.trim();
+            let indent = &line[..line.len() - line.trim_start().len()];
+            match text.chars().next() {
+                Some(ch) if super::plain::rule(text) => {
+                    let width = display_width(title);
+                    format!("{indent}{}\n", ch.to_string().repeat(width))
+                }
+                _ => format!("{indent}{title}\n"),
+            }
+        })
+        .collect()
 }
 
 fn replace_item_text(
@@ -2606,6 +2666,11 @@ fn shift_headings(doc: &Doc, index: usize, by: isize) -> Result<Vec<Splice>, Str
                 text: "#".repeat(wanted),
             });
             continue;
+        }
+        if doc.plain {
+            return Err(format!(
+                "line {line}: this heading's level is not written down, so it cannot be changed"
+            ));
         }
         // A setext heading: its underline sets level 1 or 2.
         let underline = text.trim_end().rsplit('\n').next().unwrap_or("");

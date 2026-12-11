@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- `add` adds to a file of changes such as `Changes` or `CHANGELOG.md`, and
+  `release` starts a new release in it.
+- `log` adds dated entries to a log, and shows the last ones.
+- Plain text has headings: underlined, in capitals or numbered, and the lines of
+  releases and dates.
+- `reflow` no longer runs together the lines of a `Makefile`, script or other
+  code without an extension.
+- `add` puts a bullet before a task in a plain-text file, so that `claim` and
+  `done` can find it.
+- A selector such as `heading:1.1` finds 1.1 even beside 1.10.
+
 ## 0.6.1
 
 - New commands for sharing a checklist or notes: `claim`, `unclaim`, `done`,

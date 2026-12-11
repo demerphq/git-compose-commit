@@ -20,6 +20,11 @@ Tasks and notes, safe for several processes to use on one file at once:
   done        Tick a task off
   add         Add a task
   note        Add a note
+  log         Add a dated entry to a log, or show the last ones
+
+Files of changes, such as Changes or CHANGELOG.md:
+  add         Add a change to the newest release, or to another
+  release     Start a new release
 
 Run cli-compose-text COMMAND --help for a command's options. The file
 commands share one page, also shown by --help=documents. For writing new text,

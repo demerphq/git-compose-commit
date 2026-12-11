@@ -15,6 +15,7 @@ mod plain;
 mod pod;
 pub(crate) mod tables;
 pub(crate) mod toc;
+mod versions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DocFormat {
@@ -296,8 +297,26 @@ impl Doc {
                         .copied()
                         .filter(|&index| self.blocks[index].text.starts_with(&prefix))
                         .collect();
+                    // A word or a version ends where the text does: "1.1"
+                    // is 1.1 of 1.1, 1.1.2 and 1.10.
+                    let ending: Vec<usize> = starting
+                        .iter()
+                        .copied()
+                        .filter(|&index| {
+                            let mut rest = self.blocks[index].text[prefix.len()..].chars();
+                            match rest.next() {
+                                Some('.' | '_') => {
+                                    rest.next().is_none_or(|ch| !ch.is_alphanumeric())
+                                }
+                                Some(ch) => !ch.is_alphanumeric(),
+                                None => true,
+                            }
+                        })
+                        .collect();
                     if !exact.is_empty() {
                         exact
+                    } else if !ending.is_empty() {
+                        ending
                     } else if starting.is_empty() {
                         candidates
                             .iter()

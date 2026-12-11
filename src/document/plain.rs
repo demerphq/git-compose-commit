@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use super::markdown::{columns, heading_text, item_info};
-use super::{normalize, Block, ItemInfo, Kind, Marker};
+use super::{normalize, versions, Block, ItemInfo, Kind, Marker};
 
 struct Line {
     start: usize,
@@ -64,6 +64,10 @@ pub(crate) fn parse(src: &str) -> (Vec<Block>, Vec<usize>) {
     // The text block the next unindented line would continue.
     let mut running: Option<usize> = None;
     let mut after_blank = true;
+    // The kinds of heading, in the order they first come: a new kind is one
+    // level below those before it.
+    let mut kinds: Vec<HeadingKind> = Vec::new();
+    let sectioned = sectioned(src, &lines);
     let mut i = 0;
     while i < lines.len() {
         let line = &lines[i];
@@ -119,9 +123,37 @@ pub(crate) fn parse(src: &str) -> (Vec<Block>, Vec<usize>) {
             i = end;
             continue;
         }
+        // A release may follow straight on from an item of the one before.
+        let fresh = after_blank
+            || running.is_none_or(|index| b.blocks[index].kind == Kind::Item && line.indent == 0);
+        if let Some((kind, title, end)) = heading_at(src, &lines, i, fresh, after_blank, &sectioned)
+        {
+            let level = match kinds.iter().position(|&known| known == kind) {
+                Some(at) => at + 1,
+                None => {
+                    kinds.push(kind);
+                    kinds.len()
+                }
+            };
+            b.frames.clear();
+            let mut block = Block::new(Kind::Heading(level.min(6)), line.start..lines[end - 1].end);
+            block.text = normalize(&src[lines[title].start..lines[title].end]);
+            b.attach(block, false);
+            running = None;
+            after_blank = false;
+            i = end;
+            continue;
+        }
         if after_blank || running.is_none() {
+            // A release may follow a rule.
             let group_end = (i..lines.len())
-                .find(|&j| lines[j].blank)
+                .find(|&j| {
+                    lines[j].blank
+                        || (j > i
+                            && lines[j].indent == 0
+                            && rule(src[lines[j - 1].start..lines[j - 1].end].trim())
+                            && is_release(src[lines[j].start..lines[j].end].trim_end()))
+                })
                 .unwrap_or(lines.len());
             let group: Vec<&str> = (i..group_end)
                 .map(|j| &src[lines[j].start..lines[j].end])
@@ -385,6 +417,183 @@ fn drawn(trimmed: &str) -> bool {
             .any(|ch| ('\u{2500}'..='\u{259F}').contains(&ch))
 }
 
+/// A heading that plain text marks by how it is set out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeadingKind {
+    /// A line with a rule of this character under it, and over it or not.
+    Ruled(char, bool),
+    Capitals,
+    /// "1.2 Title", by how many numbers it has.
+    Numbered(usize),
+    /// A release or date, as in a file of changes.
+    Release,
+}
+
+/// The heading at line `i`, if there is one: its kind, the line with its
+/// title, and the line after it. `fresh` is whether a paragraph or section
+/// could start here, and `after_blank` whether a blank line comes before.
+fn heading_at(
+    src: &str,
+    lines: &[Line],
+    i: usize,
+    fresh: bool,
+    after_blank: bool,
+    sectioned: &[String],
+) -> Option<(HeadingKind, usize, usize)> {
+    let text = |j: usize| -> &str {
+        lines
+            .get(j)
+            .map_or("", |line| src[line.start..line.end].trim_end())
+    };
+    let line = &lines[i];
+    if !fresh || line.indent > 3 {
+        return None;
+    }
+    let whole = text(i);
+    if (line.indent == 0 || after_blank)
+        && is_release(whole.trim_start())
+        && !indented_text_follows_column(whole, lines, i)
+    {
+        let end = if underlines(text(i + 1), whole) {
+            i + 2
+        } else {
+            i + 1
+        };
+        return Some((HeadingKind::Release, i, end));
+    }
+    if !after_blank {
+        return None;
+    }
+    let titled = |title: &str| {
+        let title = title.trim();
+        !title.is_empty()
+            && title.len() <= 100
+            && title.contains(char::is_alphanumeric)
+            && !title.contains('|')
+            && !title.starts_with(['#', '>'])
+            && gaps(title).is_empty()
+            && item_info(title, 0).is_none_or(|info| matches!(info.marker, Marker::Number(..)))
+    };
+    // A rule over the title, and the same one under it.
+    if rule(whole.trim()) && titled(text(i + 1)) && text(i + 2) == whole {
+        let ch = whole.trim().chars().next()?;
+        return Some((HeadingKind::Ruled(ch, true), i + 1, i + 3));
+    }
+    if !titled(whole) {
+        return None;
+    }
+    if underlines(text(i + 1), whole) {
+        let ch = text(i + 1).trim().chars().next()?;
+        return Some((HeadingKind::Ruled(ch, false), i, i + 2));
+    }
+    let next = lines.get(i + 1).filter(|next| !next.blank);
+    let alone = next.is_none();
+    if line.indent > 0 {
+        return None;
+    }
+    if (alone || next.is_some_and(|next| next.indent > 0)) && capitals(whole) {
+        return Some((HeadingKind::Capitals, i, i + 1));
+    }
+    if alone {
+        if let Some(number) = section_number(whole) {
+            let parts = number.split('.').count();
+            if parts > 1 || !sectioned.is_empty() {
+                return Some((HeadingKind::Numbered(parts), i, i + 1));
+            }
+        }
+    }
+    None
+}
+
+/// Is this a release's line whose text runs on below it in a column of its
+/// own, so that the line is the first of the entry and not its heading?
+fn indented_text_follows_column(line: &str, lines: &[Line], i: usize) -> bool {
+    let rest = gaps(line);
+    lines
+        .get(i + 1)
+        .is_some_and(|next| !next.blank && next.indent >= 12 && rest.contains(&next.indent))
+        && !versions::worded_date(line)
+        && !versions::numeric_date().is_match(line)
+}
+
+pub(crate) fn is_release(line: &str) -> bool {
+    versions::release(line).is_some() || versions::unreleased(line) || date_heading(line)
+}
+
+/// "2016-02-06  Gavin Smith  <x@example.com>", or a date alone or with a
+/// few words: a log's heading, and not a sentence.
+fn date_heading(line: &str) -> bool {
+    versions::dated(line).is_some()
+        && line.chars().count() <= 80
+        && !line.ends_with(['.', ',', ';', '!', '?'])
+}
+
+/// The numbers of the sections with parts, such as "1" when there is a "1.1".
+fn sectioned(src: &str, lines: &[Line]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (j, line) in lines.iter().enumerate() {
+        let blank = |j: usize| lines.get(j).is_none_or(|line| line.blank);
+        if line.indent > 0 || !(j == 0 || blank(j - 1)) || !blank(j + 1) {
+            continue;
+        }
+        let text = src[line.start..line.end].trim_end();
+        if is_release(text) {
+            continue;
+        }
+        if let Some((first, _)) = section_number(text).and_then(|number| number.split_once('.')) {
+            found.push(first.to_owned());
+        }
+    }
+    found
+}
+
+/// The number of a line such as "1.2. Title".
+fn section_number(line: &str) -> Option<&str> {
+    let (number, title) = line.split_once([' ', '\t'])?;
+    let number = number.trim_end_matches('.');
+    let title = title.trim();
+    (number
+        .split('.')
+        .all(|part| (1..=2).contains(&part.len()) && part.chars().all(|ch| ch.is_ascii_digit()))
+        && title.starts_with(|ch: char| ch.is_uppercase())
+        && title.len() <= 70
+        && !title.ends_with(['.', ',', ';', ':', '!', '?']))
+    .then_some(number)
+}
+
+/// A heading in capitals, such as "SEE ALSO".
+fn capitals(line: &str) -> bool {
+    let letters = line.chars().filter(|ch| ch.is_alphabetic()).count();
+    letters >= 3
+        && line.chars().count() <= 60
+        && line.starts_with(|ch: char| ch.is_uppercase())
+        && !line.chars().any(char::is_lowercase)
+        && !line.contains(['_', '=', '$', ';', '{', '<', '\\', '%', '@'])
+        && !line.ends_with(['.', '!', '?', ',', '-'])
+        // A lone word that is all capitals and digits may be a code.
+        && !line.chars().any(|ch| ch.is_ascii_digit())
+}
+
+/// Is `under` a rule for the title above it?
+fn underlines(under: &str, title: &str) -> bool {
+    let under = under.trim();
+    if !rule(under) || under.contains(' ') || title.trim().is_empty() {
+        return false;
+    }
+    let (rule, title) = (under.chars().count(), title.trim().chars().count());
+    rule.abs_diff(title) <= 2 || (under.starts_with('=') && rule > title)
+}
+
+/// A line of three or more of one punctuation mark.
+pub(crate) fn rule(trimmed: &str) -> bool {
+    let mut chars = trimmed.chars().filter(|ch| *ch != ' ');
+    chars.next().is_some_and(|first| {
+        "*-=_~+#^".contains(first)
+            && trimmed.chars().filter(|ch| *ch != ' ').count() >= 3
+            && chars.all(|ch| ch == first)
+    })
+}
+
 fn heading_line(trimmed: &str) -> bool {
     let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
     (1..=6).contains(&hashes)
@@ -421,7 +630,9 @@ fn finish(src: &str, blocks: &mut [Block], roots: &[usize]) {
                 };
             }
             Kind::Para => blocks[index].text = normalize(&src[blocks[index].own.clone()]),
-            Kind::Heading(_) => blocks[index].text = heading_text(&src[blocks[index].own.clone()]),
+            Kind::Heading(_) if blocks[index].text.is_empty() => {
+                blocks[index].text = heading_text(&src[blocks[index].own.clone()]);
+            }
             _ => {}
         }
         end

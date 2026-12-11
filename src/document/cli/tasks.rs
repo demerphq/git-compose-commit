@@ -7,17 +7,19 @@ const CLAIM: &str = "(claimed by ";
 
 /// What one of these commands was given.
 #[derive(Default)]
-struct Request {
-    file: String,
+pub(super) struct Request {
+    pub(super) file: String,
     /// The task, or the text to add.
-    text: Option<String>,
-    worker: Option<String>,
+    pub(super) text: Option<String>,
+    pub(super) worker: Option<String>,
     at: Option<String>,
-    common: Common,
+    pub(super) last: Option<String>,
+    pub(super) common: Common,
 }
 
-fn parse(command: &str, args: &[OsString]) -> Result<Request, String> {
+pub(super) fn parse(command: &str, args: &[OsString]) -> Result<Request, String> {
     let places = matches!(command, "add" | "note");
+    let optional = matches!(command, "claim" | "log");
     let mut request = Request::default();
     let mut words = Vec::new();
     let mut positional_only = false;
@@ -40,8 +42,9 @@ fn parse(command: &str, args: &[OsString]) -> Result<Request, String> {
             None => (arg.as_str(), None),
         };
         let slot = match name {
-            "--as" if command != "add" => &mut request.worker,
+            "--as" if !matches!(command, "add" | "release") => &mut request.worker,
             "--at" if places => &mut request.at,
+            "--last" if command == "log" => &mut request.last,
             _ => {
                 return Err(format!(
                     "unknown {command} option '{arg}'{}",
@@ -66,8 +69,12 @@ fn parse(command: &str, args: &[OsString]) -> Result<Request, String> {
         .next()
         .ok_or_else(|| format!("{command} requires a FILE"))?;
     request.text = words.next();
-    if request.text.is_none() && command != "claim" {
-        let what = if places { "some text" } else { "a TASK" };
+    if request.text.is_none() && !optional {
+        let what = match command {
+            "add" | "note" => "some text",
+            "release" => "a VERSION",
+            _ => "a TASK",
+        };
         return Err(format!("{command} requires {what}"));
     }
     if request.text.as_ref().is_some_and(|it| it.trim().is_empty()) {
@@ -86,14 +93,14 @@ fn parse(command: &str, args: &[OsString]) -> Result<Request, String> {
 }
 
 impl Request {
-    fn load(&self) -> Result<Loaded, String> {
+    pub(super) fn load(&self) -> Result<Loaded, String> {
         let loaded = Loaded::read_to_write(&self.file, self.common.format, true, &self.common)?;
         loaded.require_structure()?;
         Ok(loaded)
     }
 
     /// Say what was done, unless the result is being shown instead.
-    fn say(&self, message: &str) {
+    pub(super) fn say(&self, message: &str) {
         if self.common.output.is_none() {
             eprintln!("{}: {message}", self.file);
         }
@@ -292,24 +299,49 @@ fn put(request: Request, task: bool) -> Result<ExitCode, String> {
     let doc = loaded.doc();
     let width = resolve_width(request.common.width, &loaded)?;
     let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
+    if task && request.at.is_none() && tasks(&doc).is_empty() && versions(&doc).is_empty() {
+        // At the end is the wrong place for a change.
+        let name = request.file.to_ascii_lowercase();
+        let name = name.rsplit(['/', '\\']).next().unwrap_or("");
+        if ["change", "news", "history"]
+            .iter()
+            .any(|word| name.contains(word))
+            && !doc.src.trim().is_empty()
+        {
+            return Err(format!(
+                "cannot tell where the newest release is in {}; say where to add with --at",
+                request.file
+            ));
+        }
+    }
     let splices = put_splices(&doc, &wanted, request.at.as_deref(), task, &ctx)?;
     request.common.finish(&loaded, &splices)?;
     request.say(if task { "task added" } else { "note added" });
     Ok(ExitCode::SUCCESS)
 }
 
-fn put_splices(
+pub(super) fn put_splices(
     doc: &Doc,
     wanted: &str,
     at: Option<&str>,
     task: bool,
     ctx: &RenderCtx,
 ) -> Result<Vec<Splice>, String> {
+    let bullet = || -> Result<Vec<Section>, String> {
+        let args = ["--bullets", "--list-item", wanted];
+        Ok(content(args.iter().map(OsString::from).collect())?.sections)
+    };
     let item = || -> Result<Vec<Section>, String> {
-        let args: &[&str] = if task {
-            &["--checklist-item", wanted]
+        if !task {
+            return bullet();
+        }
+        // In plain text a composed checklist has no bullets, and would not
+        // be read back as tasks.
+        let boxed = format!("[ ] {wanted}");
+        let args = if doc.plain {
+            vec!["--bullets", "--list-item", &boxed]
         } else {
-            &["--bullets", "--list-item", wanted]
+            vec!["--checklist-item", wanted]
         };
         Ok(content(args.iter().map(OsString::from).collect())?.sections)
     };
@@ -321,10 +353,23 @@ fn put_splices(
                 .iter()
                 .any(|&child| checkbox(doc, child).is_some())
     };
-    let scope = at.map(|at| doc.resolve(at)).transpose()?;
+    let scope = match at {
+        // A bare name is a heading's.
+        Some(at) if !at.contains(':') => Some(doc.resolve(&format!("heading:{at}"))?),
+        Some(at) => Some(doc.resolve(at)?),
+        // Without a checklist, a file of changes gets it in its newest release.
+        None if task && tasks(doc).is_empty() => versions(doc).first().copied(),
+        None => None,
+    };
     // The blocks the new one goes after, and where they end.
     let (beside, end) = match scope {
         Some(index) => match doc.blocks[index].kind {
+            Kind::Item if task && !checkbox_below(doc, index) => {
+                return Ok(vec![append_child_items(doc, index, bullet()?, ctx)?])
+            }
+            Kind::List if task && !is_checklist(index) => {
+                return plan(doc, index, Action::Append, false, bullet()?, ctx)
+            }
             Kind::Item => return Ok(vec![append_child_items(doc, index, item()?, ctx)?]),
             Kind::List => return plan(doc, index, Action::Append, false, item()?, ctx),
             Kind::Heading(_) => {
@@ -353,6 +398,7 @@ fn put_splices(
         }
     };
     let last = beside.last().copied();
+    let beside_empty = beside.is_empty();
     let list = if task {
         let all = match scope {
             Some(_) => beside,
@@ -367,14 +413,31 @@ fn put_splices(
                 })
                 .collect(),
         };
-        all.into_iter()
-            .filter(|&index| is_checklist(index))
-            .max_by_key(|&index| doc.blocks[index].range.start)
+        let last = |test: &dyn Fn(usize) -> bool| {
+            all.iter()
+                .copied()
+                .filter(|&index| is_list(index) && test(index))
+                .max_by_key(|&index| doc.blocks[index].range.start)
+        };
+        let checklist = last(&is_checklist);
+        // In a section, join whatever list it has.
+        if let (None, Some(_), Some(list)) = (checklist, scope, last(&|_| true)) {
+            return plan(doc, list, Action::Append, false, bullet()?, ctx);
+        }
+        checklist
     } else {
         last.filter(|&index| is_list(index) && !is_checklist(index))
     };
     if let Some(list) = list {
         return plan(doc, list, Action::Append, false, item()?, ctx);
+    }
+    if let Some(release) = scope.filter(|index| task && versions(doc).contains(index)) {
+        if let Some(splice) = first_change(doc, release, end, beside_empty, bullet()?, ctx)? {
+            return Ok(vec![splice]);
+        }
+        let gap = if beside_empty { "" } else { "\n" };
+        let rendered = render_blocks(bullet()?, ctx, "")?;
+        return Ok(vec![insert(end, format!("{gap}{}\n", rendered.trim_end()))]);
     }
     // A bullet after a checklist would join it, so a note there is a
     // paragraph.
@@ -392,4 +455,42 @@ fn put_splices(
         "\n"
     };
     Ok(vec![insert(end, format!("{gap}{rendered}"))])
+}
+
+/// Does an item, or any in it, have a checkbox?
+fn checkbox_below(doc: &Doc, index: usize) -> bool {
+    checkbox(doc, index).is_some()
+        || doc.blocks[index]
+            .children
+            .iter()
+            .any(|&child| checkbox_below(doc, child))
+}
+
+/// The first item in a release that has none, set out like the first of
+/// another release.
+fn first_change(
+    doc: &Doc,
+    release: usize,
+    end: usize,
+    empty: bool,
+    sections: Vec<Section>,
+    ctx: &RenderCtx,
+) -> Result<Option<Splice>, String> {
+    let model = versions(doc).into_iter().find_map(|other| {
+        let first = *doc.blocks[other].children.first()?;
+        let item = *doc.blocks[first].children.first()?;
+        (other != release && doc.blocks[first].kind == Kind::List).then_some((other, item))
+    });
+    let Some((other, like)) = model else {
+        return Ok(None);
+    };
+    let info = doc.blocks[like].item.clone().expect("an item");
+    let entries = item_entries(sections, info.marker, None)?;
+    let rendered = sibling_items(doc, like, &entries, 1, ctx, false);
+    let gap = if empty {
+        &doc.src[doc.blocks[other].own.end..doc.blocks[like].range.start]
+    } else {
+        "\n"
+    };
+    Ok(Some(insert(end, format!("{gap}{rendered}\n"))))
 }

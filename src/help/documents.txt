@@ -1,5 +1,6 @@
 cli-compose-text edit, substitute, sub, batch, check, reflow, refresh,
-extract, claim, unclaim, done, add, note - change files and read their code
+extract, claim, unclaim, done, add, note, log, release - change files and read
+their code
 
 Usage: cli-compose-text edit FILE (--at SELECTOR | --lines A-B) ACTION
                              [OPTIONS] [CONTENT]
@@ -18,6 +19,8 @@ Usage: cli-compose-text edit FILE (--at SELECTOR | --lines A-B) ACTION
        cli-compose-text done FILE TASK [--as NAME]
        cli-compose-text add FILE TASK [--at SELECTOR]
        cli-compose-text note FILE TEXT [--at SELECTOR] [--as NAME]
+       cli-compose-text log FILE [TEXT] [--as NAME] [--last N]
+       cli-compose-text release FILE VERSION
 
 These commands change only the lines they are asked to change; every other
 byte of the file is copied through unchanged. A command that fails writes
@@ -56,6 +59,7 @@ COMMON TASKS
     claim TODO.md --as worker-1              claim TODO.md Recheck --as worker-1
     done TODO.md Recheck
     add TODO.md 'Upload the archives'        note TODO.md 'The build is broken'
+    log TODO.md 'Tests pass' --as worker-1
   Replace exact lines, failing if they have moved:
     edit FILE --lines 7 --expect 'make test' --replace --raw 'New line.'
   Replace a phrase, even one wrapped across lines, and rewrap after:
@@ -97,6 +101,13 @@ FORMATS
   content and rewrapping, and source code rewraps its comments without it:
   line edits with --raw, deletes, moves to a line and substitute without
   --reflow work on any file.
+
+  Code with no extension, such as a Makefile or a script, is source code.
+
+  Plain text has headings: # Title, a title with a rule under it, a line in
+  capitals, 1.2 Title, and in a file of changes the line with a release or date.
+  Each follows a blank line, though a release need not. Their levels follow the
+  order in which the kinds first appear.
 
   Plain text is read line by line: list markers count at any indent, with
   continuation lines under the item text, and rewrapping keeps a paragraph's
@@ -398,11 +409,25 @@ TASKS AND NOTES
   done FILE TASK [--as NAME]
                   Tick a task off. With --as, not if it is another's.
   add FILE TASK [--at SELECTOR]
-                  Add a task to the end of the file's last checklist
+                  Add a task to the end of the file's last checklist. In a
+                  file of changes, add a change to the newest release, or to
+                  the one --at names, as in --at 1.2.
+  release FILE VERSION
+                  Start a release above the newest in a file of changes, with
+                  a heading like it: VERSION in place of its version, and
+                  today's date, in UTC, in place of its date. If the newest is
+                  headed Unreleased or NEXT, its changes become VERSION's.
+                  VERSION may be a whole heading, as in '1.2  Fri May 23 2014'.
+  log FILE [TEXT] [--as NAME] [--last N]
+                  Add an entry with the date and time, in UTC, next to the
+                  newest. It is an item, or a section if the others are.
+                  Without TEXT, show the last N entries, or 10; with --as,
+                  only NAME's.
   note FILE TEXT [--at SELECTOR] [--as NAME]
                   Add a note at the end of the file, under NAME if given
 
   --at puts a task or note at the end of a section or list, or inside an item.
+  A name with no KIND is a heading's.
 
   Examples:
     cli-compose-text claim TODO.md --as worker-1

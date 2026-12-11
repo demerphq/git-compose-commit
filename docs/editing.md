@@ -25,6 +25,7 @@ the changed file instead.
   - [Rename across a repository](#rename-across-a-repository)
 - [Make several changes at once](#make-several-changes-at-once)
 - [Share a file between processes](#share-a-file-between-processes)
+- [Keep a change log](#keep-a-change-log)
 - [Rewrap prose and comments](#rewrap-prose-and-comments)
   - [Source code](#source-code)
   - [Margin](#margin)
@@ -241,6 +242,8 @@ So workers can share a checklist or a file of notes:
 | Add a task                            | `add TODO.md 'Build'`                        |
 | Add a note                            | `note TODO.md 'The build is broken'`         |
 | Add a note to a task or section       | `note TODO.md 'Try again' --at 'item:Build'` |
+| Add a dated entry to a log            | `log LOG.md 'Tests pass' --as NAME`          |
+| Show the last entries                 | `log LOG.md --last 5`                        |
 
 A task is a list item with a checkbox, and `'Build'` is the start of its text,
 or any text no other task has. Only one worker can claim a task. The exit status
@@ -253,6 +256,19 @@ one has changed the file stops and asks you to try again.
 
 Locking needs version 0.6.0 or later, for every process that edits the file. The
 commands above need 0.6.1.
+
+## Keep a change log
+
+| To                                 | Run                                 |
+|------------------------------------|-------------------------------------|
+| Add a change to the newest release | `add Changes 'Fix a leak'`          |
+| Add it to another release          | `add Changes 'Fix a leak' --at 1.2` |
+| Start a release                    | `release Changes 1.3`               |
+
+This works on files such as `Changes`, `NEWS` and `CHANGELOG.md`, where each
+release has a heading or a line of its own. A change takes the bullet and indent
+of those around it. A new release is headed like the last, with today's date in
+UTC. When it cannot tell how, it asks you for the whole heading.
 
 ## Rewrap prose and comments
 

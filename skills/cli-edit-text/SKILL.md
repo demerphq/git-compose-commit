@@ -1,6 +1,6 @@
 ---
 name: cli-edit-text
-description: Change or check existing files with cli-compose-text instead of sed, perl -i, scripts or hand edits. Use to tick a checkbox, share a task list with other agents, edit a section, list item, table or line, find and replace in one file or a whole repository, rewrap prose or code comments, fix list numbering, check links, or keep a table of contents and code examples current. Works on markdown, POD, plain text and source.
+description: Change or check existing files with cli-compose-text instead of sed, perl -i, scripts or hand edits. Use to tick a checkbox, share a task list or log with other agents, add to a changelog, edit a section, list item, table or line, find and replace in one file or a whole repository, rewrap prose or code comments, fix list numbering, check links, or keep a table of contents and code examples current. Works on markdown, POD, plain text and source.
 metadata:
   version: "1"
 ---
@@ -54,8 +54,16 @@ Other agents can use the same file at once. Claim a task before starting it.
   means none is left.
 - `done TODO.md 'TASK'` ticks it off. `unclaim TODO.md 'TASK' --as NAME` gives
   it back.
+- `log LOG.md 'TEXT' --as NAME` adds a dated entry, and `log LOG.md` shows the
+  last ones.
 - `add TODO.md 'TEXT'` adds a task and `note TODO.md 'TEXT' --as NAME` a note.
   `--at 'item:TASK'` puts a note under a task.
+
+## Keep a change log
+
+- `add Changes 'TEXT'` adds a change to the newest release, or to another with
+  `--at 1.2`. Use it for `CHANGELOG.md` too.
+- `release Changes 1.3` starts a release.
 
 ## Pick the target
 
