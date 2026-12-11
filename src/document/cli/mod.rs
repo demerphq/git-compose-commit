@@ -189,9 +189,9 @@ impl Loaded {
             .unwrap_or("")
             .to_ascii_lowercase();
         // In Changes-6.57 or README.Debian, the dot does not start an
-        // extension.
+        // extension. In tool.1, a man page, it does.
         let extension = if extension == "debian"
-            || (!extension.is_empty() && extension.bytes().all(|ch| ch.is_ascii_digit()))
+            || (extension.len() > 1 && extension.bytes().all(|ch| ch.is_ascii_digit()))
         {
             String::new()
         } else {

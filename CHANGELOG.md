@@ -4,6 +4,8 @@
 
 - New commands for sharing a checklist or notes: `claim`, `unclaim`, `done`,
   `add` and `note`.
+- Man pages such as `tool.1` are no longer taken for plain text, which `reflow`
+  would scramble.
 
 ## 0.6.0
 
