@@ -1066,6 +1066,17 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
             action == Action::MoveBefore,
         )?));
     }
+    // A heading's block is its section, which the markers would replace.
+    if let (Target::Block(index), Action::Replace, false) = (&target, action, subtree) {
+        let option = if toc.is_some() { "--toc" } else { "--include" };
+        if (toc.is_some() || include.is_some())
+            && matches!(doc.blocks[*index].kind, Kind::Heading(_))
+        {
+            return Err(format!(
+                "--replace {option} would replace the heading's whole section; add --subtree if you mean that, or use --append"
+            ));
+        }
+    }
     if let Some(levels) = toc {
         if doc.format != DocFormat::Markdown || doc.plain || loaded.code {
             return Err("--toc works on markdown".into());

@@ -433,6 +433,14 @@ impl Doc {
         }
         found.sort_by_key(|&index| self.blocks[index].own.start);
         found.dedup_by_key(|index| self.blocks[*index].own.clone());
+        // Text copied from another file is wrapped as it is there.
+        if self.format == DocFormat::Markdown && !self.plain {
+            let copies = include::regions(&self.src);
+            found.retain(|&index| {
+                let start = self.blocks[index].own.start;
+                !copies.iter().any(|copy| copy.body.contains(&start))
+            });
+        }
         found
     }
 

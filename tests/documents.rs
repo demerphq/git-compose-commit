@@ -2922,3 +2922,152 @@ fn refresh_and_extract_have_their_own_help() {
     let extract = dir.ok(&["extract", "--help"]);
     assert!(extract.contains("EXTRACT\n") && extract.contains("SELECTORS\n"));
 }
+
+#[test]
+fn markers_shown_as_code_are_left_alone() {
+    let dir = include_repo();
+    let doc = "# D\n\nAn example:\n\n    <!-- toc 2-3 -->\n    <!-- /toc -->\n\n    <!-- include ../t/basic.t -->\n    <!-- /include -->\n\n## A\n\nText.\n";
+    dir.write("docs/x.md", doc);
+    dir.ok(&["refresh", "docs/x.md"]);
+    assert_eq!(dir.read("docs/x.md"), doc);
+    dir.ok(&["check", "docs/x.md"]);
+    dir.ok(&[
+        "substitute",
+        "docs/x.md",
+        "--find",
+        "Text.",
+        "--with",
+        "More.",
+    ]);
+    assert_eq!(dir.read("docs/x.md"), doc.replace("Text.", "More."));
+}
+
+#[test]
+fn replacing_a_heading_with_a_region_needs_subtree() {
+    let dir = include_repo();
+    let doc = "# D\n\n## X\n\nBody.\n\n### Y\n\nMore.\n";
+    dir.write("docs/x.md", doc);
+    for content in [&["--toc"][..], &["--include", "../t/basic.t"][..]] {
+        let mut args = vec!["edit", "docs/x.md", "--at", "heading:X", "--replace"];
+        args.extend(content);
+        let error = dir.fails(&args);
+        assert!(error.contains("add --subtree"), "{error}");
+        assert_eq!(dir.read("docs/x.md"), doc);
+        args.extend(["--subtree", "--stdout"]);
+        assert!(!dir.ok(&args).contains("Body."));
+    }
+}
+
+#[test]
+fn an_include_in_a_list_item_keeps_its_indent() {
+    let dir = include_repo();
+    dir.write(
+        "docs/x.md",
+        "- one\n\n  <!-- include ../t/basic.t#synopsis -->\n  <!-- /include -->\n\n- two\n",
+    );
+    dir.ok(&["refresh", "docs/x.md"]);
+    assert_eq!(
+        dir.read("docs/x.md"),
+        "- one\n\n  <!-- include ../t/basic.t#synopsis -->\n\n  ```perl\n  my $doc = Doc->new;\n\n  $doc->save;\n  ```\n\n  <!-- /include -->\n\n- two\n"
+    );
+    dir.ok(&["check", "docs/x.md"]);
+    let again = dir.run(&["refresh", "docs/x.md"]);
+    assert!(
+        again.status.success() && again.stderr.is_empty(),
+        "{again:?}"
+    );
+}
+
+#[test]
+fn include_markers_without_a_partner_are_noted() {
+    let dir = include_repo();
+    let doc = "<!-- include a.md -->\n\nText.\n\n<!-- include ../t/basic.t#synopsis -->\n<!-- /include -->\n\n<!-- /include -->\n";
+    dir.write("docs/x.md", doc);
+    let refreshed = dir.run(&["refresh", "docs/x.md"]);
+    assert!(refreshed.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&refreshed.stderr),
+        "cli-compose-text: docs/x.md:1: ignored an include marker with no partner\ncli-compose-text: docs/x.md:8: ignored an include marker with no partner\ndocs/x.md: 1 region refreshed\n"
+    );
+    assert!(dir
+        .ok(&["check", "docs/x.md"])
+        .contains("docs/x.md:1: note: an include marker with no partner is ignored\n"));
+    assert!(dir
+        .fails(&[
+            "edit",
+            "docs/x.md",
+            "--lines",
+            "1",
+            "--before",
+            "--include",
+            "a-->b"
+        ])
+        .contains("cannot hold -->"));
+}
+
+#[test]
+fn copied_text_is_not_rewrapped_or_lined_up() {
+    let dir = include_repo();
+    let long = "word ".repeat(40).trim_end().to_owned();
+    dir.write("docs/part.md", &format!("{long}\n\n|a|b|\n|-|-|\n|c|d|\n"));
+    dir.write(
+        "docs/x.md",
+        &format!("{long}\n\n<!-- include part.md -->\n<!-- /include -->\n"),
+    );
+    dir.ok(&["refresh", "docs/x.md"]);
+    dir.ok(&["reflow", "docs/x.md", "--tables"]);
+    let doc = dir.read("docs/x.md");
+    assert!(!doc.starts_with(&long), "{doc}");
+    assert!(
+        doc.contains(&format!("\n{long}\n\n|a|b|\n|-|-|\n|c|d|\n")),
+        "{doc}"
+    );
+    assert_eq!(dir.ok(&["check", "docs/x.md"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_include_is_found_from_where_a_linked_document_is_stored() {
+    let dir = include_repo();
+    dir.write(
+        "docs/x.md",
+        "<!-- include ../t/basic.t#synopsis -->\n<!-- /include -->\n",
+    );
+    fs::create_dir_all(dir.0.join("a/b")).unwrap();
+    std::os::unix::fs::symlink("../../docs/x.md", dir.0.join("a/b/x.md")).unwrap();
+    dir.ok(&["refresh", "a/b/x.md"]);
+    assert!(dir.read("docs/x.md").contains("$doc->save;"));
+}
+
+#[test]
+fn regions_start_an_empty_file_or_the_first_line() {
+    let dir = include_repo();
+    let region = "<!-- include ../t/basic.t#synopsis -->\n\n```perl\nmy $doc = Doc->new;\n\n$doc->save;\n```\n\n<!-- /include -->\n";
+    for (before, after) in [
+        ("", region.to_owned()),
+        ("# D\n", format!("{region}\n# D\n")),
+    ] {
+        dir.write("docs/x.md", before);
+        dir.ok(&[
+            "edit",
+            "docs/x.md",
+            "--lines",
+            "0",
+            "--after",
+            "--include",
+            "../t/basic.t#synopsis",
+        ]);
+        assert_eq!(dir.read("docs/x.md"), after);
+    }
+}
+
+#[test]
+fn extract_reads_a_pandoc_language() {
+    let dir = Scratch::new();
+    dir.write(
+        "a.md",
+        "```{.perl .numberLines}\n1;\n```\n\n```{.sh}\nls\n```\n",
+    );
+    assert_eq!(dir.ok(&["extract", "a.md", "--lang", "perl"]), "1;\n");
+    assert_eq!(dir.ok(&["extract", "a.md", "--lang", "sh"]), "ls\n");
+}

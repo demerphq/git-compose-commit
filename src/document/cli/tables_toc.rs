@@ -33,6 +33,9 @@ pub(super) fn region_insert(
             text: markers,
         },
         (_, Action::Before) => insert(range.start, format!("{markers}\n")),
+        // The start of the file, which --lines 0 names.
+        (_, Action::After) if range.end == 0 && doc.src.is_empty() => insert(0, markers),
+        (_, Action::After) if range.end == 0 => insert(0, format!("{markers}\n")),
         (_, Action::After) => insert(range.end, format!("\n{markers}")),
         (Target::Block(index), Action::Append)
             if matches!(doc.blocks[*index].kind, Kind::Heading(_)) =>
@@ -128,8 +131,14 @@ pub(super) fn tables_within(doc: &Doc, index: usize) -> Vec<usize> {
 /// Line up the pipes of each table. A table the renderer would read
 /// differently once aligned is left alone and reported.
 pub(super) fn table_aligns(doc: &Doc, tables: &[usize]) -> Vec<Splice> {
+    // Text copied from another file keeps the layout it has there.
+    let copies = crate::document::include::regions(&doc.src);
     let candidates: Vec<Splice> = tables
         .iter()
+        .filter(|&&index| {
+            let start = doc.blocks[index].range.start;
+            !copies.iter().any(|copy| copy.body.contains(&start))
+        })
         .filter_map(|&index| {
             let range = doc.blocks[index].range.clone();
             let text = tables::align(&doc.src[range.clone()])?;

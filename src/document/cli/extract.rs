@@ -134,8 +134,10 @@ fn markdown_code(doc: &Doc, file: &str) -> Vec<(usize, Code)> {
                     CodeBlockKind::Fenced(info) => (info.trim().to_owned(), 1),
                     CodeBlockKind::Indented => (String::new(), 0),
                 };
+                // Pandoc writes a language as {.perl}.
                 let lang = info
-                    .split(|ch: char| ch == ',' || ch.is_whitespace())
+                    .trim_start_matches(['{', '.'])
+                    .split(|ch: char| matches!(ch, ',' | '}') || ch.is_whitespace())
                     .next()
                     .filter(|word| !word.is_empty())
                     .map(str::to_owned);

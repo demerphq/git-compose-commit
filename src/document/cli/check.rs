@@ -89,6 +89,12 @@ pub(super) fn markdown_problems(doc: &Doc, path: &std::path::Path) -> Vec<String
             Err(error) => problems.push(format!("{line}: include: {error}")),
         }
     }
+    for start in crate::document::include::unpaired(&doc.src) {
+        problems.push(format!(
+            "{}: note: an include marker with no partner is ignored",
+            doc.line_of(start)
+        ));
+    }
     let label = |text: &str| normalize_label(text);
     let broken = RefCell::new(Vec::new());
     let callback = |link: pulldown_cmark::BrokenLink<'_>| {

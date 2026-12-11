@@ -35,6 +35,9 @@ pub(crate) struct Spec {
 
 impl Spec {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        if text.contains("-->") {
+            return Err("an include cannot hold -->, which would end its marker".into());
+        }
         let mut words = text.split_whitespace();
         let target = words
             .next()
@@ -150,29 +153,64 @@ pub(crate) struct Region {
     pub(crate) body: Range<usize>,
     /// The marker's text after "include", as written.
     pub(crate) spec: String,
+    /// The opening marker's indent, such as that of a list item around it.
+    pub(crate) indent: String,
 }
 
-/// The include regions in `src`, skipping markers inside fenced code.
-/// An opening marker without a closing one is not a region.
+impl Region {
+    /// `body` indented as the marker is, so a copy inside a list item stays
+    /// inside it.
+    pub(crate) fn indented(&self, body: &str) -> String {
+        body.split_inclusive('\n')
+            .map(|line| {
+                if line.trim().is_empty() {
+                    line.to_owned()
+                } else {
+                    format!("{}{line}", self.indent)
+                }
+            })
+            .collect()
+    }
+}
+
+/// The include regions in `src`, skipping markers inside code. An opening
+/// marker without a closing one is not a region.
 pub(crate) fn regions(src: &str) -> Vec<Region> {
+    scan(src).0
+}
+
+/// Where each include marker without a partner starts.
+pub(crate) fn unpaired(src: &str) -> Vec<usize> {
+    scan(src).1
+}
+
+fn scan(src: &str) -> (Vec<Region>, Vec<usize>) {
     let mut found = Vec::new();
+    let mut unpaired = Vec::new();
     let mut open: Option<(Range<usize>, String)> = None;
     for (line, text) in super::markdown::marker_comments(src) {
         if text == "/include" {
             if let Some((opening, spec)) = open.take() {
+                let marker = &src[opening.clone()];
                 found.push(Region {
                     body: opening.end..line.start,
+                    indent: marker[..marker.len() - marker.trim_start().len()].to_owned(),
                     opening,
                     spec,
                 });
+            } else {
+                unpaired.push(line.start);
             }
         } else if let Some(rest) = text.strip_prefix("include") {
             if rest.starts_with(char::is_whitespace) {
-                open = Some((line, rest.trim().to_owned()));
+                if let Some((opening, _)) = open.replace((line, rest.trim().to_owned())) {
+                    unpaired.push(opening.start);
+                }
             }
         }
     }
-    found
+    unpaired.extend(open.map(|(opening, _)| opening.start));
+    (found, unpaired)
 }
 
 /// Does `src` hold an include marker of either kind?
@@ -201,13 +239,11 @@ fn read(document: &Path, spec: &Spec) -> Result<String, String> {
             spec.path
         ));
     }
-    let dir = match document.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    let dir = dir
+    // A document reached through a symlink is still where it is stored.
+    let dir = document
         .canonicalize()
-        .map_err(|error| format!("could not resolve {}: {error}", dir.display()))?;
+        .map_err(|error| format!("could not resolve {}: {error}", document.display()))?;
+    let dir = dir.parent().unwrap_or(&dir).to_path_buf();
     let target = dir
         .join(&spec.path)
         .canonicalize()

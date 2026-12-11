@@ -17,6 +17,7 @@ pub(super) fn include_updates(
         .into_iter()
         .map(|region| {
             let update = include::body(path, &region.spec).map(|body| {
+                let body = region.indented(&body);
                 (doc.src[region.body.clone()] != body).then(|| Splice {
                     range: region.body.clone(),
                     text: body,
@@ -72,6 +73,12 @@ pub(super) fn refresh(args: &[OsString]) -> Result<ExitCode, String> {
             ));
         }
         let doc = loaded.doc();
+        for start in include::unpaired(&doc.src) {
+            eprintln!(
+                "cli-compose-text: {file}:{}: ignored an include marker with no partner",
+                doc.line_of(start)
+            );
+        }
         let mut splices = toc_splices(&doc);
         for (line, update) in include_updates(&doc, &loaded.path) {
             if let Some(splice) = update.map_err(|error| format!("{file}:{line}: {error}"))? {
