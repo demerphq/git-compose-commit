@@ -250,7 +250,7 @@ changes can move. Programs that do not use the lock, such as text editors, can
 still overwrite a change. A command that notices one has changed the file stops
 and asks you to try again.
 
-Locking needs version 0.6.1 or later, for every process that edits the file.
+Locking needs version 0.6.0 or later, for every process that edits the file.
 
 ## Rewrap prose and comments
 

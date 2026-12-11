@@ -64,6 +64,16 @@ jobs:
           test -f target/clias-all/git-compose-commit/SKILL.md
           "$TEXT_BINARY" --agent-usage-show-skill=cli-compose-text --agent-usage-output-dir=target/clias-one
           test -f target/clias-one/cli-compose-text/SKILL.md
+          # Commands editing one file at once take turns, on every system.
+          list="target/checklist.md"
+          seq 101 120 | sed 's/^/- [ ] task /' > "$list"
+          workers=""
+          for i in $(seq 101 120); do
+            "$TEXT_BINARY" edit "$list" --at "item:task $i" --done & workers="$workers $!"
+          done
+          for worker in $workers; do wait "$worker"; done
+          test "$(grep -c '\[x\]' "$list")" = 20
+          test "$(find target -maxdepth 1 -name '.checklist*' | wc -l)" -eq 0
           python scripts/package-release.py --version "$VERSION" --target "$TARGET" --binary "$BINARY" --text-binary "$TEXT_BINARY" --out dist
       - name: Check documented PowerShell skill synchronization
         if: runner.os == 'Windows'
