@@ -3488,7 +3488,9 @@ fn unknown_options_are_named_with_what_to_use() {
 fn a_dotted_text_file_name_is_plain_text() {
     let dir = Scratch::new();
     dir.write("tool.1", ".TH TOOL 1\n.SH NAME\ntool\n");
-    assert!(dir.fails(&["reflow", "tool.1"]).contains("cannot tell the format"));
+    assert!(dir
+        .fails(&["reflow", "tool.1"])
+        .contains("cannot tell the format"));
     for name in ["Changes-6.57", "README.Debian"] {
         dir.write(name, "Some text.\n");
         dir.ok(&["check", name]);
