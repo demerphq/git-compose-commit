@@ -443,7 +443,19 @@ pub(super) fn put_splices(
         if let Some(splice) = first_change(doc, release, end, beside_empty, bullet()?, ctx)? {
             return Ok(vec![splice]);
         }
-        let gap = if beside_empty { "" } else { "\n" };
+        // Set apart from the heading as in another release.
+        let gap = if beside_empty {
+            versions(doc)
+                .into_iter()
+                .filter(|&other| other != release)
+                .find_map(|other| {
+                    let first = *doc.blocks[other].children.first()?;
+                    Some(&doc.src[doc.blocks[other].own.end..doc.blocks[first].range.start])
+                })
+                .unwrap_or("\n")
+        } else {
+            "\n"
+        };
         let rendered = render_blocks(bullet()?, ctx, "")?;
         return Ok(vec![insert(end, format!("{gap}{}\n", rendered.trim_end()))]);
     }

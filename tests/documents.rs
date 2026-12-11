@@ -3820,6 +3820,11 @@ fn changes_are_added_to_a_release() {
         ),
         "1.2\n  * Fixes\n    - b\n    - fix\n  * New\n    - c\n"
     );
+    // So is a blank line under the heading, with no list to follow.
+    assert_eq!(
+        added("1.2\n\n1.1\n\nBob:\n    a\n", &["fix"]),
+        "1.2\n\n* fix\n\n1.1\n\nBob:\n    a\n"
+    );
     // A rule between releases stays there.
     assert_eq!(
         added(
