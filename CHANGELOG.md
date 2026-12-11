@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
 
 - New commands for sharing a checklist or notes: `claim`, `unclaim`, `done`,
   `add` and `note`.
