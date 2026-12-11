@@ -224,8 +224,9 @@ other options for the whole command before the first step.
 
 ## Rewrap prose and comments
 
-`reflow FILE` rewraps the paragraphs that have a line past the margin, and
-leaves the rest alone. `--lines` or `--at` refills just the paragraphs you name.
+`reflow FILE` rewraps the paragraphs, block quotes included, that have a line
+past the margin, and leaves the rest alone. `--lines` or `--at` refills just the
+paragraphs you name.
 
 | Option | Does |
 | --- | --- |

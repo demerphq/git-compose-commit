@@ -32,6 +32,13 @@ pub(super) fn check(args: &[OsString]) -> Result<ExitCode, String> {
         if has_tables(&loaded) {
             problems.extend(markdown_problems(&doc, &loaded.path));
         }
+        if let Some(width) = width.filter(|_| has_tables(&loaded)) {
+            for (line, columns) in long_quoted_lines(&doc, width) {
+                problems.push(format!(
+                    "{line}: quoted line is {columns} columns, past the {width}-column margin"
+                ));
+            }
+        }
         if let (Some(style), Some(width)) = (loaded.comments, width) {
             for (line, columns) in comments::long_lines(&doc.src, style, loaded.perl, width) {
                 let what = if style == comments::Style::Quote {
@@ -52,7 +59,7 @@ pub(super) fn check(args: &[OsString]) -> Result<ExitCode, String> {
                 .unwrap_or(0)
         });
         for problem in problems {
-            println!("{file}:{problem}");
+            print(&format!("{file}:{problem}\n"))?;
             failed |= !problem.contains(": note: ");
         }
     }
@@ -134,7 +141,9 @@ pub(super) fn markdown_problems(doc: &Doc, path: &std::path::Path) -> Vec<String
             ) {
                 used.insert(label(&id));
             }
-            links.push((range.start, dest_url.to_string()));
+            if link_type != LinkType::Email {
+                links.push((range.start, dest_url.to_string()));
+            }
         }
     }
     let definitions: Vec<(String, usize)> = parser
@@ -376,9 +385,12 @@ pub(in crate::document) fn check_doc(doc: &Doc, width: Option<usize>) -> Vec<Str
                     } else {
                         0
                     };
-                    let words = content[words_from.min(content.len())..]
-                        .split_whitespace()
-                        .count();
+                    let hazards = match doc.format {
+                        DocFormat::Markdown => crate::wrap::Hazards::Markdown,
+                        DocFormat::Pod => crate::wrap::Hazards::Pod,
+                    };
+                    let words =
+                        crate::wrap::pieces(&content[words_from.min(content.len())..], hazards);
                     if words > 1 {
                         report(
                             offset,
@@ -484,4 +496,34 @@ fn unclosed_fences(doc: &Doc) -> Vec<String> {
             })
         })
         .collect()
+}
+
+/// Lines of block quotes past `width` that rewrapping could shorten, with
+/// their columns.
+fn long_quoted_lines(doc: &Doc, width: usize) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    for quote in quotes(doc) {
+        let room = width.saturating_sub(quote.width);
+        let long = quote.doc.prose_blocks().into_iter().flat_map(|index| {
+            let own = quote.doc.blocks[index].own.clone();
+            let first = quote.doc.line_of(own.start);
+            quote.doc.src[own]
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| {
+                    display_width(line.trim_end()) > room
+                        && crate::wrap::pieces(
+                            line.trim_start_matches(['-', '*', '+', ' ']),
+                            crate::wrap::Hazards::Markdown,
+                        ) > 1
+                })
+                .map(|(at, line)| (first + at, display_width(line.trim_end())))
+                .collect::<Vec<_>>()
+        });
+        found.extend(
+            long.chain(long_quoted_lines(&quote.doc, room))
+                .map(|(line, columns)| (line + quote.before, columns + quote.width)),
+        );
+    }
+    found
 }

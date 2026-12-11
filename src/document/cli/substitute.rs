@@ -108,6 +108,7 @@ pub(super) fn substitute_many(step: SubstituteStep, common: &Common) -> Result<E
         step.files.clone()
     };
     let mut changes = Vec::new();
+    let mut skipped = Vec::new();
     for file in &files {
         let source = match fs::read(file) {
             Ok(bytes) => bytes,
@@ -115,8 +116,17 @@ pub(super) fn substitute_many(step: SubstituteStep, common: &Common) -> Result<E
             Err(error) => return Err(format!("could not read {file}: {error}")),
         };
         // Binary files are left alone, as git grep does by default.
-        let Ok(source) = String::from_utf8(source) else {
-            continue;
+        // Text in another encoding cannot be edited, but a match there must
+        // not pass unseen.
+        let source = match String::from_utf8(source) {
+            Ok(source) => source,
+            Err(error) => {
+                let bytes = error.into_bytes();
+                if !bytes.contains(&0) && step.pattern.is_match(&String::from_utf8_lossy(&bytes)) {
+                    skipped.push(file);
+                }
+                continue;
+            }
         };
         if source.contains('\0') || !step.pattern.is_match(&source) {
             continue;
@@ -140,6 +150,9 @@ pub(super) fn substitute_many(step: SubstituteStep, common: &Common) -> Result<E
         if matches > 0 {
             changes.push((loaded, splices, matches));
         }
+    }
+    for file in skipped {
+        eprintln!("cli-compose-text: skipped {file}, which has a match but is not UTF-8");
     }
     let total: usize = changes.iter().map(|(_, _, matches)| matches).sum();
     if total == 0 {
@@ -280,7 +293,13 @@ pub(super) fn parse_substitute(
             _ => {
                 return Err(format!(
                     "unknown substitute option '{arg}'{}",
-                    width_hint(&arg)
+                    if name == "--replace" {
+                        "; use --with"
+                    } else if width_hint(&arg).is_empty() {
+                        option_hint(&arg)
+                    } else {
+                        width_hint(&arg)
+                    }
                 ))
             }
         }
@@ -295,6 +314,14 @@ pub(super) fn parse_substitute(
     }
     if regex && exact {
         return Err("--regex and --exact cannot be combined".into());
+    }
+    if let Some(at) = with.find('\\').filter(|_| regex) {
+        if with[at + 1..].starts_with(|ch: char| ch.is_ascii_digit()) {
+            let group = &with[at + 1..at + 2];
+            return Err(format!(
+                "--with uses ${{{group}}} for a group, not \\{group}"
+            ));
+        }
     }
     let pattern = if regex {
         find.clone()
@@ -384,6 +411,9 @@ pub(super) fn run_substitute(
     if found.is_empty() || wanted.is_some_and(|n| n != found.len()) {
         let found: Vec<Range<usize>> = found.iter().map(|splice| splice.range.clone()).collect();
         let mut message = match found.len() {
+            0 if !expand && regex_like(&find) => {
+                format!("no match for '{find}'; add --regex to read it as a pattern")
+            }
             0 => format!("no match for '{find}'"),
             n => format!(
                 "'{find}' matches {n} times, not {}; pass --all, --count N, or narrow it with --at or --lines:",
@@ -426,6 +456,13 @@ pub(super) fn run_substitute(
     Ok((splices, matches))
 }
 
+/// Does a --find that matched nothing look like a regular expression?
+fn regex_like(find: &str) -> bool {
+    ["\\w", "\\d", "\\s", "\\b", ".*", ".+", "[^", "(?"]
+        .iter()
+        .any(|sign| find.contains(sign))
+}
+
 /// Non-overlapping matches of `pattern` inside `scope`, each with its
 /// replacement: `with`, with $1 and ${name} filled in from the match when
 /// `expand` is set. With `word`, a match must not continue a word on
@@ -452,6 +489,11 @@ pub(super) fn find_matches(
         let bounded = !word
             || (!src[..start].chars().next_back().is_some_and(is_word)
                 && !src[end..].chars().next().is_some_and(is_word));
+        // After the last newline there is no line for ^ and $ to match.
+        let past_end = start == end && end == src.len() && src.ends_with('\n');
+        if past_end {
+            break;
+        }
         if bounded {
             let text = if expand {
                 let mut text = String::new();

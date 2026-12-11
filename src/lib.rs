@@ -1312,7 +1312,7 @@ fn parse_args(
                 "--compose-table-head" | "--compose-th" => {
                     let head = parse_table_cells(&value);
                     if head.is_empty() {
-                        return Err("--compose-table-head requires at least one column".into());
+                        return Err("--table-head requires at least one column".into());
                     }
                     sections.push(Section::Table {
                         head,
@@ -1325,9 +1325,7 @@ fn parse_args(
                 "--compose-table-row" | "--compose-tr" => {
                     let row = parse_table_cells(&value);
                     let Some(index) = active_table else {
-                        return Err(
-                            "--compose-table-row requires a preceding --compose-table-head".into(),
-                        );
+                        return Err("--table-row requires a preceding --table-head".into());
                     };
                     let Section::Table { head, rows } = &mut sections[index] else {
                         unreachable!()

@@ -167,6 +167,11 @@ fn is_ordered_marker(word: &str) -> bool {
         && digits.chars().all(|ch| ch.is_ascii_digit())
 }
 
+/// How many pieces a line break may fall between.
+pub(crate) fn pieces(text: &str, hazards: Hazards) -> usize {
+    group_words(text, hazards).len()
+}
+
 /// Split on whitespace, then rejoin the pieces of a code span, link or POD
 /// formatting code so a line break never falls inside one. An unclosed
 /// construct is left as separate words.
@@ -181,7 +186,12 @@ fn group_words(text: &str, hazards: Hazards) -> Vec<String> {
     let mut i = 0;
     while i < words.len() {
         let end = scanner(&words[i..]).map_or(i, |offset| i + offset);
-        grouped.push(words[i..=end].join(" "));
+        // Spaces inside a construct are part of it, as in `a  b`; a line
+        // break there is one space.
+        let offset = |word: &str| word.as_ptr() as usize - text.as_ptr() as usize;
+        let whole = &text[offset(words[i])..offset(words[end]) + words[end].len()];
+        let pieces: Vec<&str> = whole.lines().map(str::trim).collect();
+        grouped.push(pieces.join(" "));
         i = end + 1;
     }
     grouped

@@ -10,6 +10,23 @@
 - `check` notes comments and unknown tags in markdown text, which do not show
   when it is rendered.
 - `cli-compose-text --help` lists its help topics.
+- `batch` no longer loses text inserted next to a deletion.
+- `sub` and `substitute` name the files they skip because they are not UTF-8.
+- `reflow` and `check` handle block quotes in markdown, and text added inside a
+  quote stays in it.
+- `reflow` keeps the spaces in inline code, keeps lines broken on purpose in
+  plain text, leaves comment indents alone, and settles in one run.
+- An item moved to another list takes that list's indent and marker.
+- Deleting text beside a table leaves the table alone, and `--renumber` starts
+  from the right number beside another list.
+- `--code` replaces an indented code block with one that shows as code.
+- Edits that would leave half of an include region are refused.
+- Files with a byte order mark work, and `--diff` of a file with CRLF line
+  endings works with `patch`.
+- `check` accepts email links.
+- With `--regex`, `^` and `$` no longer match after the last line.
+- Unknown options are named, often with what to use, and `batch` takes `--diff`
+  after its last step.
 
 ## 0.5.1
 

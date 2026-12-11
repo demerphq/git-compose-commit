@@ -49,10 +49,10 @@ pub(in crate::document) fn reflow_splices(
         if meaning(&apply(&doc.src, std::slice::from_ref(&splice))) == before {
             kept.push(splice);
         } else {
-            eprintln!(
+            note(&format!(
                 "cli-compose-text: left line {} alone: rewrapping it would change how it renders",
                 doc.line_of(splice.range.start)
-            );
+            ));
         }
     }
     Ok(kept)
@@ -178,7 +178,21 @@ pub(super) fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     }
     let loaded = Loaded::read(&file, common.format, true)?;
     let doc = loaded.doc();
-    let width = resolve_width(common.width, &loaded)?;
+    let mut width = resolve_width(common.width, &loaded)?;
+    // Rewrapping can show a wider margin than the file had lines enough to
+    // show before. Wrap to that at once, or a second run would.
+    if chosen == 0 || all {
+        for _ in 0..4 {
+            let ctx = render_ctx(&doc, width, Charset::Ascii, None);
+            let splices = rewrap_lines(&loaded, &doc, None, &ctx)?;
+            let edited = loaded.parse(apply(&doc.src, &splices));
+            let settled = resolve_width_in(common.width, &loaded, &edited)?;
+            if settled <= width {
+                break;
+            }
+            width = settled;
+        }
+    }
     let ctx = render_ctx(&doc, width, Charset::Ascii, load_user_config()?.bullet_char);
     let mut block = None;
     let spans = match (&selector, &lines) {
@@ -206,10 +220,11 @@ pub(super) fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     // everywhere with --tables.
     let rewrap = |doc: &Doc| -> Result<Vec<Splice>, String> {
         let (mut splices, tables) = match (block, &ranges) {
-            (Some(index), _) => (
-                reflow_splices(doc, &doc.prose_within(index), &ctx)?,
-                tables_within(doc, index),
-            ),
+            (Some(index), _) => {
+                let mut splices = reflow_splices(doc, &doc.prose_within(index), &ctx)?;
+                splices.extend(quotes_within(&loaded, doc, index, &ctx)?);
+                (splices, tables_within(doc, index))
+            }
             (None, Some(ranges)) => (
                 rewrap_lines(&loaded, doc, Some(ranges), &ctx)?,
                 tables_touching(doc, ranges),
@@ -251,4 +266,130 @@ pub(super) fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     };
     common.finish(&loaded, &splices)?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// A block quote, as the document it holds.
+pub(super) struct Quote {
+    /// How many lines of the file come before it.
+    pub(super) before: usize,
+    /// The columns its markers take.
+    pub(super) width: usize,
+    /// Each line's marker, and where the line starts in the file.
+    lines: Vec<(String, usize)>,
+    end: usize,
+    pub(super) doc: Doc,
+}
+
+/// The block quotes of a markdown file with a marker on every line.
+pub(super) fn quotes(doc: &Doc) -> Vec<Quote> {
+    let copies = crate::document::include::regions(&doc.src);
+    let mut found = Vec::new();
+    for range in markdown::quote_ranges(&doc.src) {
+        // Text copied from another file is wrapped as it is there.
+        if copies.iter().any(|copy| copy.body.contains(&range.start)) {
+            continue;
+        }
+        let mut lines = Vec::new();
+        let mut inner = String::new();
+        let mut offset = range.start;
+        for line in doc.src[range.clone()].split_inclusive('\n') {
+            let Some(rest) = line.trim_start_matches(' ').strip_prefix('>') else {
+                break;
+            };
+            let rest = rest.strip_prefix(' ').unwrap_or(rest);
+            // The [!NOTE] of an alert has to keep its line to itself.
+            let alert =
+                lines.is_empty() && rest.starts_with("[!") && rest.trim_end().ends_with(']');
+            inner.push_str(if alert { "\n" } else { rest });
+            lines.push((line[..line.len() - rest.len()].to_owned(), offset));
+            offset += line.len();
+        }
+        if offset != range.end || lines.is_empty() {
+            continue;
+        }
+        found.push(Quote {
+            before: doc.line_of(range.start) - 1,
+            width: lines
+                .iter()
+                .map(|(marker, _)| display_width(marker))
+                .max()
+                .unwrap_or(0),
+            lines,
+            end: range.end,
+            doc: Doc::parse(DocFormat::Markdown, inner),
+        });
+    }
+    found
+}
+
+/// Rewrap the text of block quotes on the given lines, or wherever it is
+/// past the margin.
+pub(super) fn quote_splices(
+    loaded: &Loaded,
+    doc: &Doc,
+    ranges: Option<&[(usize, usize)]>,
+    ctx: &RenderCtx,
+) -> Result<Vec<Splice>, String> {
+    let mut splices = Vec::new();
+    for quote in quotes(doc) {
+        let inside: Option<Vec<(usize, usize)>> = ranges.map(|ranges| {
+            ranges
+                .iter()
+                .filter(|&&(_, last)| last > quote.before)
+                .map(|&(first, last)| {
+                    (
+                        first.saturating_sub(quote.before).max(1),
+                        last - quote.before,
+                    )
+                })
+                .collect()
+        });
+        let inner = RenderCtx {
+            width: ctx.width.saturating_sub(quote.width).max(1),
+            ..*ctx
+        };
+        for splice in rewrap_lines(loaded, &quote.doc, inside.as_deref(), &inner)? {
+            let first = quote.doc.line_of(splice.range.start) - 1;
+            let next = first + quote.doc.src[splice.range].lines().count();
+            let start = quote.lines[first].1;
+            let end = quote.lines.get(next).map_or(quote.end, |line| line.1);
+            let marker = &quote.lines[first].0;
+            splices.push(Splice {
+                range: start..end,
+                text: splice
+                    .text
+                    .lines()
+                    .map(|line| format!("{marker}{line}").trim_end().to_owned() + "\n")
+                    .collect(),
+            });
+        }
+    }
+    let before = markdown::normalized_html(&doc.src);
+    splices.retain(|splice| {
+        let same =
+            markdown::normalized_html(&apply(&doc.src, std::slice::from_ref(splice))) == before;
+        if !same {
+            note(&format!(
+                "cli-compose-text: left line {} alone: rewrapping it would change how it renders",
+                doc.line_of(splice.range.start)
+            ));
+        }
+        same
+    });
+    Ok(splices)
+}
+
+/// Rewrap the block quotes inside a block.
+pub(super) fn quotes_within(
+    loaded: &Loaded,
+    doc: &Doc,
+    index: usize,
+    ctx: &RenderCtx,
+) -> Result<Vec<Splice>, String> {
+    let range = doc.blocks[index].range.clone();
+    if !has_tables(loaded) || range.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lines = (doc.line_of(range.start), doc.line_of(range.end - 1));
+    quote_splices(loaded, doc, Some(&[lines]), ctx)
 }

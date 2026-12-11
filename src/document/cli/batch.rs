@@ -103,9 +103,15 @@ pub(super) fn batch(args: &[OsString]) -> Result<ExitCode, String> {
                 )))
             }
         };
+        // Everywhere else --diff may come last, so here it may too.
+        let last = number + 1 == segments.len();
+        if let Some(output) = own.output.filter(|_| last && common.output.is_none()) {
+            common.output = Some(output);
+            own.output = None;
+        }
         if own.format.is_some() || own.width.is_some() || own.output.is_some() {
             return Err(context(
-                "give --format, --wrap-width, --stdout and --diff before the first step".into(),
+                "give --format and --wrap-width before the first step, and --stdout or --diff there or after the last".into(),
             ));
         }
         let named = match &step {

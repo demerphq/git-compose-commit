@@ -3173,3 +3173,318 @@ fn check_reports_a_code_block_never_closed() {
     dir.write("alone.md", "```");
     assert!(!dir.run(&["check", "alone.md"]).status.success());
 }
+
+#[test]
+fn batch_keeps_an_insertion_beside_a_deletion() {
+    let dir = Scratch::new();
+    dir.write("a.md", "# T\n\nText.\n\nMore.\n");
+    let out = dir.ok(&[
+        "batch",
+        "a.md",
+        "--stdout",
+        "edit",
+        "--at",
+        "para:Text",
+        "--delete",
+        "--then",
+        "edit",
+        "--at",
+        "para:More",
+        "--before",
+        "--text",
+        "new",
+    ]);
+    assert_eq!(out, "# T\n\nnew\n\nMore.\n");
+    dir.write("l.md", "- a\n- b\n");
+    let out = dir.ok(&[
+        "batch", "l.md", "edit", "--at", "item:a", "--delete", "--then", "edit", "--at", "item:b",
+        "--before", "--raw", "- n", "--stdout",
+    ]);
+    assert_eq!(out, "- n\n- b\n");
+}
+
+#[test]
+fn sub_names_files_it_cannot_read_as_text() {
+    let dir = Scratch::new();
+    fs::write(dir.0.join("lat.txt"), b"caf\xe9 old\n").unwrap();
+    fs::write(dir.0.join("other.txt"), b"caf\xe9\n").unwrap();
+    dir.write("ok.txt", "old\n");
+    let out = dir.run(&[
+        "substitute",
+        "lat.txt",
+        "other.txt",
+        "ok.txt",
+        "--find",
+        "old",
+        "--with",
+        "new",
+        "--all",
+    ]);
+    assert!(out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("skipped lat.txt") && !said.contains("other.txt"),
+        "{said}"
+    );
+    assert_eq!(dir.read("ok.txt"), "new\n");
+}
+
+#[test]
+fn line_anchors_stop_at_the_last_line() {
+    let dir = Scratch::new();
+    dir.write("a.txt", "a\nb\n");
+    let sub = |find: &str, with: &str| {
+        dir.ok(&[
+            "substitute",
+            "a.txt",
+            "--regex",
+            "--find",
+            find,
+            "--with",
+            with,
+            "--all",
+            "--stdout",
+        ])
+    };
+    assert_eq!(sub("^", "> "), "> a\n> b\n");
+    assert_eq!(sub("$", ";"), "a;\nb;\n");
+    let out = dir.run(&[
+        "substitute",
+        "a.txt",
+        "--regex",
+        "--find",
+        "(a)",
+        "--with",
+        "\\1",
+    ]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("${1}"));
+}
+
+#[test]
+fn reflow_keeps_spaces_in_code_and_lines_broken_on_purpose() {
+    let dir = Scratch::new();
+    let long = "word ".repeat(14);
+    dir.write("a.md", &format!("{long}`grep  -c   x` end.\n"));
+    assert!(dir
+        .ok(&["reflow", "a.md", "--stdout"])
+        .contains("`grep  -c   x`"));
+    let changes = format!("1.0 today\n! One.pm\n  Fixed it\n  {long}{long}\n! Two.pm\n  Fixed\n");
+    dir.write("Changes", &changes);
+    let out = dir.run(&["reflow", "Changes"]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("broken on purpose"));
+    assert_eq!(dir.read("Changes"), changes);
+}
+
+#[test]
+fn reflow_settles_in_one_pass_when_links_are_long() {
+    let dir = Scratch::new();
+    let mut text = String::new();
+    for i in 0..4 {
+        text += &format!(
+            "See [link{i}](http://example.com/{}) for the details of this.\n\n",
+            "x".repeat(70 + i)
+        );
+    }
+    text += &format!(
+        "Some words that come first, [big link](http://example.com/{}) and more.\n",
+        "y".repeat(150)
+    );
+    dir.write("a.md", &text);
+    dir.ok(&["reflow", "a.md"]);
+    let once = dir.read("a.md");
+    dir.ok(&["reflow", "a.md"]);
+    assert_eq!(dir.read("a.md"), once);
+    assert!(dir.run(&["check", "a.md"]).status.success());
+}
+
+#[test]
+fn reflow_leaves_the_indent_of_an_unstarred_comment() {
+    let dir = Scratch::new();
+    let long = "word ".repeat(20);
+    dir.write(
+        "a.c",
+        &format!("/* title\n\nprose here\n\n\t[Words:3]\n\t  <ac>\n\n{long}\n*/\n"),
+    );
+    dir.ok(&["reflow", "a.c"]);
+    let out = dir.read("a.c");
+    assert!(
+        out.starts_with("/* title\n\nprose here\n\n\t[Words:3]\n\t  <ac>\n\nword "),
+        "{out}"
+    );
+}
+
+#[test]
+fn deleting_beside_a_table_leaves_the_table() {
+    let dir = Scratch::new();
+    let table = "| A | Long header |\n|---|---|\n| 1 | 2 |\n";
+    dir.write("a.md", &format!("{table}\nPara.\n"));
+    dir.ok(&["edit", "a.md", "--at", "para:Para", "--delete"]);
+    assert_eq!(dir.read("a.md"), table);
+}
+
+#[test]
+fn renumber_starts_where_the_list_did_beside_another_list() {
+    let dir = Scratch::new();
+    dir.write("a.md", "1. one\n2. two\n3. three\n\n* x\n");
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "item:three",
+        "--move-before",
+        "item:one",
+        "--renumber",
+    ]);
+    assert_eq!(dir.read("a.md"), "1. three\n2. one\n3. two\n\n* x\n");
+}
+
+#[test]
+fn composed_code_replaces_indented_code() {
+    let dir = Scratch::new();
+    dir.write("a.md", "Para.\n\n    old code\n\nEnd.\n");
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "code:old",
+        "--replace",
+        "--code",
+        "new code",
+    ]);
+    assert_eq!(dir.read("a.md"), "Para.\n\n```\nnew code\n```\n\nEnd.\n");
+}
+
+#[test]
+fn an_item_moved_to_another_list_takes_its_shape() {
+    let dir = Scratch::new();
+    let moved = |text: &str, from: &str, to: &str| {
+        dir.write("a.md", text);
+        dir.ok(&["edit", "a.md", "--at", from, "--move-after", to]);
+        dir.read("a.md")
+    };
+    let text = "- a\n  - a1\n  - a2\n\n* x\n  more\n* y\n";
+    assert_eq!(
+        moved(text, "item:x", "item:a1"),
+        "- a\n  - a1\n  - x\n    more\n  - a2\n\n* y\n"
+    );
+    assert_eq!(
+        moved(text, "item:a2", "item:x"),
+        "- a\n  - a1\n\n* x\n  more\n* a2\n* y\n"
+    );
+    assert_eq!(
+        moved("- [ ] a\n  more\n\n1) b\n", "item:a", "item:b").trim_start(),
+        "1) b\n2) [ ] a\n   more\n"
+    );
+}
+
+#[test]
+fn check_accepts_an_email_link() {
+    let dir = Scratch::new();
+    dir.write("a.md", "Mail <jo@example.com>.\n");
+    assert_eq!(dir.ok(&["check", "a.md"]), "");
+}
+
+#[test]
+fn a_diff_of_a_crlf_file_has_plain_headers() {
+    let dir = Scratch::new();
+    dir.write("a.txt", "a\r\nb\r\n");
+    let diff = dir.ok(&[
+        "substitute",
+        "a.txt",
+        "--find",
+        "b",
+        "--with",
+        "c",
+        "--diff",
+    ]);
+    assert!(diff.starts_with("--- a/a.txt\n+++ b/a.txt\n@@"), "{diff:?}");
+    assert!(diff.ends_with(" a\r\n-b\r\n+c\r\n"), "{diff:?}");
+}
+
+#[test]
+fn a_byte_order_mark_is_kept_and_not_read_as_text() {
+    let dir = Scratch::new();
+    dir.write("a.md", "\u{feff}# H\n\ntext\n");
+    dir.ok(&[
+        "edit",
+        "a.md",
+        "--at",
+        "heading:H",
+        "--replace",
+        "--text",
+        "New",
+    ]);
+    assert_eq!(dir.read("a.md"), "\u{feff}# New\n\ntext\n");
+}
+
+#[test]
+fn block_quotes_are_checked_and_rewrapped() {
+    let dir = Scratch::new();
+    let words = "word ".repeat(18);
+    let words = words.trim_end();
+    dir.write(
+        "a.md",
+        &format!("Intro.\n\n> [!NOTE]\n> {words}\n>\n> - {words}\n>\n> > {words}\n"),
+    );
+    let out = dir.run(&["check", "a.md"]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    for line in [4, 6, 8] {
+        assert!(
+            said.contains(&format!("a.md:{line}: quoted line is")),
+            "{said}"
+        );
+    }
+    dir.ok(&["reflow", "a.md"]);
+    let text = dir.read("a.md");
+    assert!(text.starts_with("Intro.\n\n> [!NOTE]\n> word"), "{text}");
+    assert!(
+        text.contains("\n>   word") && text.contains("\n> > word"),
+        "{text}"
+    );
+    assert_eq!(dir.ok(&["check", "a.md"]), "");
+    dir.write("b.md", "> one\n> two\n");
+    dir.ok(&["edit", "b.md", "--lines", "2", "--replace", "--text", "new"]);
+    assert_eq!(dir.read("b.md"), "> one\n> new\n");
+    dir.write("c.md", "```\n> code\n```\n");
+    dir.ok(&["edit", "c.md", "--lines", "2", "--replace", "--text", "new"]);
+    assert_eq!(dir.read("c.md"), "```\nnew\n```\n");
+}
+
+#[test]
+fn an_edit_cannot_split_an_include_region() {
+    let dir = Scratch::new();
+    let text = "<!-- include x.md -->\n\n# In\n\ntext\n\n<!-- /include -->\n\nAfter.\n";
+    dir.write("a.md", text);
+    assert!(dir
+        .fails(&["edit", "a.md", "--at", "heading:In", "--delete"])
+        .contains("include marker"));
+    assert_eq!(dir.read("a.md"), text);
+}
+
+#[test]
+fn unknown_options_are_named_with_what_to_use() {
+    let dir = Scratch::new();
+    dir.write("a.md", "- a\n");
+    assert!(dir
+        .fails(&["edit", "a.md", "--at", "item:a", "--tick"])
+        .contains("'--tick'; --done"));
+    assert!(dir
+        .fails(&["edit", "a.md", "--dry-run"])
+        .contains("'--dry-run'; --diff"));
+    assert!(dir
+        .fails(&["substitute", "a.md", "--replace", "x"])
+        .contains("'--replace'; use --with"));
+    assert!(dir
+        .fails(&["substitute", "a.md", "--find", "a\\w+", "--with", "x"])
+        .contains("add --regex"));
+}
+
+#[test]
+fn a_dotted_text_file_name_is_plain_text() {
+    let dir = Scratch::new();
+    for name in ["Changes-6.57", "README.Debian"] {
+        dir.write(name, "Some text.\n");
+        dir.ok(&["check", name]);
+    }
+}

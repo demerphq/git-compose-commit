@@ -308,7 +308,20 @@ fn block_run(lines: &[Line], first: usize) -> Option<(Run, usize)> {
     } else if opening_text.is_empty() {
         indent_of(lines[first + 1].text).to_owned()
     } else {
-        " ".repeat(display_width(indent) + marker_len + text_from.max(1))
+        // Where the lines are, not where they might be lined up with the
+        // opening text: they may sit at the margin, or hold a diagram.
+        lines[first + 1..last]
+            .iter()
+            .filter(|line| !line.text.trim().is_empty())
+            .map(|line| indent_of(line.text))
+            .reduce(|common, lead| {
+                let shared = common.bytes().zip(lead.bytes()).take_while(|(a, b)| a == b);
+                &common[..shared.count()]
+            })
+            .map_or_else(
+                || " ".repeat(display_width(indent) + marker_len + text_from.max(1)),
+                str::to_owned,
+            )
     };
     let blank_prefix = if starred {
         continuation.trim_end().to_owned()

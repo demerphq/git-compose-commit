@@ -59,7 +59,7 @@ pub(crate) const SUBCOMMANDS: &[&str] = &[
 
 pub(crate) fn run(command: &str, args: &[OsString]) -> Result<ExitCode, String> {
     if args.len() == 1 && matches!(args[0].to_str(), Some("-h" | "--help")) {
-        println!("{}", subcommand_help(command));
+        print(&format!("{}\n", subcommand_help(command)))?;
         return Ok(ExitCode::SUCCESS);
     }
     match command {
@@ -131,6 +131,8 @@ struct Loaded {
     src: String,
     crlf: bool,
     added_newline: bool,
+    /// The file starts with a byte order mark.
+    bom: bool,
     format: DocFormat,
     plain: bool,
     /// How comments are written, for source code.
@@ -150,6 +152,10 @@ impl Loaded {
         let path = PathBuf::from(name);
         let bytes = fs::read(&path).map_err(|error| format!("could not read {name}: {error}"))?;
         let mut src = String::from_utf8(bytes).map_err(|_| format!("{name} is not valid UTF-8"))?;
+        let bom = src.starts_with('\u{feff}');
+        if bom {
+            src.remove(0);
+        }
         let crlf = src.contains("\r\n");
         if crlf {
             if src.matches('\n').count() != src.matches("\r\n").count() {
@@ -166,6 +172,15 @@ impl Loaded {
             .and_then(OsStr::to_str)
             .unwrap_or("")
             .to_ascii_lowercase();
+        // In Changes-6.57 or README.Debian, the dot does not start an
+        // extension.
+        let extension = if extension == "debian"
+            || (!extension.is_empty() && extension.bytes().all(|ch| ch.is_ascii_digit()))
+        {
+            String::new()
+        } else {
+            extension
+        };
         let perl_source = matches!(extension.as_str(), "pm" | "pl" | "t" | "pmc");
         // An explicit --format reads the whole file as that format, so only
         // Perl, whose POD format is its own, keeps its comments then.
@@ -211,6 +226,7 @@ impl Loaded {
             src,
             crlf,
             added_newline,
+            bom,
             format,
             plain,
             comments: comment_style,
@@ -255,6 +271,16 @@ impl Loaded {
         text
     }
 
+    /// Restore what a whole file had, its byte order mark included.
+    fn restore_file(&self, text: &str) -> String {
+        let text = self.restore(text);
+        if self.bom {
+            format!("\u{feff}{text}")
+        } else {
+            text
+        }
+    }
+
     /// Write through symlinks via a temporary file renamed into place.
     fn write(&self, text: &str) -> Result<(), String> {
         let target = fs::canonicalize(&self.path)
@@ -266,7 +292,7 @@ impl Loaded {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let contents = self.restore(text);
+        let contents = self.restore_file(text);
         for attempt in 0..100 {
             let temp =
                 target.with_file_name(format!(".{file_name}.{}-{attempt}.tmp", std::process::id()));
@@ -303,6 +329,15 @@ impl Loaded {
 /// configuration or the default, widened to the file's own margin when its
 /// prose is wrapped wider. None means wrapping is off.
 fn resolve_width(explicit: Option<usize>, loaded: &Loaded) -> Result<Option<usize>, String> {
+    resolve_width_in(explicit, loaded, &loaded.doc())
+}
+
+/// The margin for `doc`, the file or an edited copy of it.
+fn resolve_width_in(
+    explicit: Option<usize>,
+    loaded: &Loaded,
+    doc: &Doc,
+) -> Result<Option<usize>, String> {
     if let Some(width) = explicit {
         return Ok((width != 0).then_some(width));
     }
@@ -311,7 +346,7 @@ fn resolve_width(explicit: Option<usize>, loaded: &Loaded) -> Result<Option<usiz
     }
     let width = load_user_config()?.wrap_width.unwrap_or(WRAP_WIDTH);
     Ok(Some(
-        file_margin(loaded).map_or(width, |margin| margin.max(width)),
+        file_margin(loaded, doc).map_or(width, |margin| margin.max(width)),
     ))
 }
 
@@ -321,8 +356,7 @@ fn resolve_width(explicit: Option<usize>, loaded: &Loaded) -> Result<Option<usiz
 /// wrapped lines has no margin worth following. The caller
 /// only ever widens its margin to this, so a file wrapped a little short of
 /// it is never rewrapped narrower.
-fn file_margin(loaded: &Loaded) -> Option<usize> {
-    let doc = loaded.doc();
+fn file_margin(loaded: &Loaded, doc: &Doc) -> Option<usize> {
     let prose = if loaded.code {
         Vec::new()
     } else {
@@ -336,6 +370,9 @@ fn file_margin(loaded: &Loaded) -> Option<usize> {
             lines
                 .into_iter()
                 .take(wrapped)
+                // A link is never broken, so its line says nothing of the
+                // margin.
+                .filter(|line| !line.contains("://"))
                 .map(|line| display_width(line.trim_end()))
                 .collect::<Vec<_>>()
         })
@@ -361,6 +398,35 @@ fn file_margin(loaded: &Loaded) -> Option<usize> {
 }
 
 /// A pointer to --wrap-width for the names people guess for it.
+/// Is this neither one of edit's options nor one that composes text?
+fn unknown_option(raw: &OsString) -> Result<bool, String> {
+    let Some(arg) = raw.to_str().filter(|arg| arg.starts_with('-')) else {
+        return Ok(false);
+    };
+    // An option with its value attached may read a file or stdin, so it is
+    // left for when the content is wanted.
+    if arg.contains('=') || arg == "--" || arg == "-" {
+        return Ok(false);
+    }
+    let config = load_user_config()?;
+    Ok(parse_args(vec![raw.clone()], &config, Tool::Text)
+        .is_ok_and(|parsed| !parsed.git_args.is_empty()))
+}
+
+/// What to use in place of an option another tool might have.
+fn option_hint(arg: &str) -> &'static str {
+    match arg {
+        "--dry-run" | "-n" => "; --diff previews the change",
+        "--tick" | "--check" | "--complete" => "; --done ticks an item",
+        "--untick" | "--uncheck" => "; --todo unticks an item",
+        "--remove" => "; use --delete",
+        "--insert-after" => "; use --after",
+        "--insert-before" | "--prepend" => "; use --before",
+        "--line" => "; use --lines",
+        _ => "",
+    }
+}
+
 fn width_hint(arg: &str) -> &'static str {
     let name = arg.split('=').next().unwrap_or(arg);
     if matches!(name, "--width" | "--wrap" | "--margin" | "--columns") {
@@ -514,24 +580,39 @@ impl Common {
         } else {
             splices
         };
+        let unpaired = |src: &str| {
+            if loaded.plain || loaded.code || loaded.format != DocFormat::Markdown {
+                0
+            } else {
+                crate::document::include::unpaired(src).len()
+            }
+        };
+        if !splices.is_empty() && unpaired(&apply(&loaded.src, splices)) > unpaired(&loaded.src) {
+            return Err(
+                "that would leave an include marker without its partner; change both markers together, in one command"
+                    .into(),
+            );
+        }
         let output = self.output.unwrap_or(Output::InPlace);
         match output {
             Output::Diff => {
                 if !splices.is_empty() {
-                    let diff = if loaded.added_newline {
-                        let source = loaded.restore(&loaded.src);
+                    // Only the file's own lines take its line endings, not
+                    // the headers, or patch will not apply it.
+                    let diff = if loaded.added_newline || loaded.crlf || loaded.bom {
+                        let source = loaded.restore_file(&loaded.src);
                         let replacement = Splice {
                             range: 0..source.len(),
-                            text: loaded.restore(&apply(&loaded.src, splices)),
+                            text: loaded.restore_file(&apply(&loaded.src, splices)),
                         };
                         unified_diff(&loaded.name, &source, &[replacement])
                     } else {
-                        loaded.restore(&unified_diff(&loaded.name, &loaded.src, splices))
+                        unified_diff(&loaded.name, &loaded.src, splices)
                     };
                     print(&diff)?;
                 }
             }
-            Output::Stdout => print(&loaded.restore(&apply(&loaded.src, splices)))?,
+            Output::Stdout => print(&loaded.restore_file(&apply(&loaded.src, splices)))?,
             Output::InPlace => {
                 if !splices.is_empty() {
                     loaded.write(&apply(&loaded.src, splices))?;
@@ -550,9 +631,11 @@ fn text(value: &OsString, name: &str) -> Result<String, String> {
 }
 
 fn print(text: &str) -> Result<(), String> {
-    io::stdout()
-        .write_all(text.as_bytes())
-        .map_err(|error| format!("could not write standard output: {error}"))
+    match io::stdout().write_all(text.as_bytes()) {
+        // The reader, such as head, has all it wants.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => std::process::exit(0),
+        written => written.map_err(|error| format!("could not write standard output: {error}")),
+    }
 }
 
 fn takes_compose_value(arg: &OsStr) -> bool {
@@ -771,6 +854,8 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
             file = Some(arg);
         } else if !width_hint(&arg).is_empty() {
             return Err(format!("unknown edit option '{arg}'{}", width_hint(&arg)));
+        } else if unknown_option(raw)? {
+            return Err(format!("unknown edit option '{arg}'{}", option_hint(&arg)));
         } else {
             compose_args.push(raw.clone());
         }
@@ -896,16 +981,54 @@ fn parse_edit(args: &[OsString], common: &mut Common) -> Result<EditStep, String
 fn run_edit(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Outcome, String> {
     match run_edit_renumbered(step, common, loaded)? {
         // A table the edit changed is lined up again.
-        Outcome::Splices(splices) if !splices.is_empty() && has_tables(loaded) => Ok(
-            Outcome::Splices(follow_up(loaded, splices, |edited, touched| {
-                Ok(table_aligns(
-                    edited,
-                    &tables_touching(edited, &around(touched)),
-                ))
-            })?),
-        ),
+        Outcome::Splices(splices) if !splices.is_empty() && has_tables(loaded) => {
+            // In the order follow_up takes them.
+            let mut changed = splices.clone();
+            changed.sort_by_key(|splice| splice.range.start);
+            Ok(Outcome::Splices(follow_up(
+                loaded,
+                splices,
+                |edited, touched| {
+                    Ok(table_aligns(
+                        edited,
+                        &tables_touching(edited, &changed_table_lines(loaded, &changed, touched)),
+                    ))
+                },
+            )?))
+        }
         outcome => Ok(outcome),
     }
+}
+
+/// The lines of an edited file where a table may have changed. Deleting
+/// text leaves no line of its own, so a deletion inside a table counts for
+/// the lines beside it; one that only ends next to a table does not.
+fn changed_table_lines(
+    loaded: &Loaded,
+    splices: &[Splice],
+    touched: &[(usize, usize)],
+) -> Vec<(usize, usize)> {
+    let doc = loaded.doc();
+    let tables: Vec<Range<usize>> = doc
+        .blocks
+        .iter()
+        .filter(|block| block.kind == Kind::Table)
+        .map(|block| block.range.clone())
+        .collect();
+    splices
+        .iter()
+        .zip(touched)
+        .filter_map(|(splice, &lines)| {
+            let cuts = tables
+                .iter()
+                .any(|table| splice.range.start < table.end && table.start < splice.range.end);
+            if cuts {
+                Some(around(&[lines])[0])
+            } else {
+                (!splice.text.is_empty()).then_some(lines)
+            }
+        })
+        .collect()
 }
 
 /// Could the file hold a markdown table?
@@ -950,12 +1073,15 @@ fn run_edit_renumbered(
             let starts: Vec<Option<usize>> = lists_touching(&original, &around(&lines))
                 .into_iter()
                 .map(|list| list_start(&original, list))
+                .filter(Option::is_some)
                 .collect();
             Ok(Outcome::Splices(follow_up(
                 loaded,
                 splices,
                 |edited, touched| {
-                    let lists = lists_touching(edited, &around(touched));
+                    // Bullets have no number to keep.
+                    let mut lists = lists_touching(edited, &around(touched));
+                    lists.retain(|&list| list_start(edited, list).is_some());
                     let starts = (lists.len() == starts.len()).then_some(&starts[..]);
                     marker_splices(edited, &lists, Markers::Renumber, starts)
                 },
@@ -1171,12 +1297,21 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
                         .iter()
                         .map(|span| (doc.line_of(span.start), doc.line_of(span.end - 1)))
                         .collect();
-                    reflow_splices(&doc, &prose_touching(&doc, &lines), &ctx)?
+                    rewrap_lines(loaded, &doc, Some(&lines), &ctx)?
                 }
             }));
         }
         Target::Lines(mut spans) => {
             let span = spans.remove(0);
+            if action == Action::Reflow {
+                let lines = (doc.line_of(span.start), doc.line_of(span.end - 1));
+                return Ok(Outcome::Splices(rewrap_lines(
+                    loaded,
+                    &doc,
+                    Some(&[lines]),
+                    &ctx,
+                )?));
+            }
             let content = match parsed {
                 Some(parsed) => Some(LineContent::Composed(parsed.sections)),
                 None if takes_content => Some(LineContent::Raw(raw)),
@@ -1209,6 +1344,7 @@ fn run_edit_step(step: EditStep, common: &Common, loaded: &Loaded) -> Result<Out
         }
         Action::Reflow => {
             let mut splices = reflow_splices(&doc, &doc.prose_within(target), &ctx)?;
+            splices.extend(quotes_within(loaded, &doc, target, &ctx)?);
             splices.extend(table_aligns(&doc, &tables_within(&doc, target)));
             splices.sort_by_key(|splice| splice.range.start);
             splices
@@ -1265,6 +1401,11 @@ fn move_splices(
         }
         _ => "",
     };
+    let fitted = match (target, dest_block) {
+        (Target::Block(index), Some(dest)) => item_in_list(doc, *index, dest, before),
+        _ => None,
+    };
+    let moved = fitted.as_deref().unwrap_or(moved);
     let text = if before {
         format!("{moved}{gap}")
     } else {
@@ -1279,6 +1420,65 @@ fn move_splices(
             text: String::new(),
         },
     ])
+}
+
+/// An item's text for another list in the file: its lines indented as they
+/// are there, and its marker that list's kind. None when it stays in its
+/// own list, or where tabs make the columns uncertain.
+fn item_in_list(doc: &Doc, item: usize, dest: usize, before: bool) -> Option<String> {
+    let (from, to) = (
+        doc.blocks[item].item.as_ref()?,
+        doc.blocks[dest].item.as_ref()?,
+    );
+    let source = &doc.src[doc.blocks[item].range.clone()];
+    let tabbed = |line: &str| indent_has_tab(line);
+    if doc.format != DocFormat::Markdown
+        || parent_of(doc, item) == parent_of(doc, dest)
+        || source.lines().any(tabbed)
+    {
+        return None;
+    }
+    let old = marker_text_bare(doc, item);
+    let marker = match (from.marker, to.marker) {
+        (_, Marker::Bullet(ch)) => ch.to_string(),
+        (_, Marker::Number(number, delimiter)) => {
+            format!("{}{delimiter}", number + usize::from(!before))
+        }
+        _ => old.to_owned(),
+    };
+    let spaces = &doc.src[from.marker_offset + old.len()..][..from.marker_width - old.len()];
+    let shift = (to.indent + marker.len()) as isize - (from.indent + old.len()) as isize;
+    let mut out = String::new();
+    for (at, line) in source.split_inclusive('\n').enumerate() {
+        if at == 0 {
+            let rest = &doc.src[doc.blocks[item].range.start..][..line.len()];
+            let text = &rest[from.indent + old.len() + spaces.len()..];
+            out.push_str(&format!("{}{marker}{spaces}{text}", " ".repeat(to.indent)));
+            continue;
+        }
+        let lead = line.len() - line.trim_start_matches(' ').len();
+        if line.trim().is_empty() {
+            out.push_str(line);
+        } else {
+            let wanted = (lead as isize + shift).max(0) as usize;
+            out.push_str(&format!("{}{}", " ".repeat(wanted), &line[lead..]));
+        }
+    }
+    Some(out)
+}
+
+fn indent_has_tab(line: &str) -> bool {
+    line.chars()
+        .take_while(|ch| ch.is_whitespace())
+        .any(|ch| ch == '\t')
+}
+
+/// An item's marker without its checkbox.
+fn marker_text_bare(doc: &Doc, index: usize) -> &str {
+    marker_text(doc, index)
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
 }
 
 /// Content for a line edit: composed and indented like its neighbour, or
@@ -1373,7 +1573,15 @@ fn line_splices(
     let src = &doc.src;
     let mut content = content;
     let mut rendered = |at: usize| match content.take().expect("content was parsed") {
-        LineContent::Composed(sections) => render_at_line(src, at, sections, ctx),
+        LineContent::Composed(sections) => {
+            let quote = (doc.format == DocFormat::Markdown && !doc.plain)
+                .then(|| markdown::quote_prefix(src, at))
+                .flatten();
+            match quote {
+                Some(prefix) => render_quoted(prefix, sections, ctx),
+                None => render_at_line(src, at, sections, ctx),
+            }
+        }
         LineContent::Raw(pieces) => Ok(pieces.concat()),
     };
     Ok(match action {
@@ -1390,11 +1598,6 @@ fn line_splices(
         Action::After => {
             let last = src[..span.end - 1].rfind('\n').map_or(0, |i| i + 1);
             vec![insert(span.end, rendered(last)?)]
-        }
-        Action::Reflow => {
-            let first = doc.line_of(span.start);
-            let last = doc.line_of(span.end - 1);
-            reflow_splices(doc, &prose_touching(doc, &[(first, last)]), ctx)?
         }
         _ => unreachable!("other actions were refused for --lines"),
     })
@@ -1422,6 +1625,23 @@ fn render_at_line(
         text.push('\n');
     }
     Ok(text)
+}
+
+/// Render content to go inside a block quote.
+fn render_quoted(prefix: &str, sections: Vec<Section>, ctx: &RenderCtx) -> Result<String, String> {
+    let prefix = if prefix.ends_with('>') {
+        format!("{prefix} ")
+    } else {
+        prefix.to_owned()
+    };
+    let ctx = RenderCtx {
+        width: ctx.width.saturating_sub(display_width(&prefix)).max(1),
+        ..*ctx
+    };
+    Ok(render_blocks(sections, &ctx, "")?
+        .lines()
+        .map(|line| format!("{prefix}{line}").trim_end().to_owned() + "\n")
+        .collect())
 }
 
 /// Prose blocks with any of their own lines inside the ranges.
@@ -1472,13 +1692,59 @@ fn rewrap_lines(
                         .any(comments::code_like)
             })
             .collect();
+        // Rewrapping a whole file must not run together lines broken on
+        // purpose, as in a list of changes with no markers.
+        let targets: Vec<usize> = targets
+            .into_iter()
+            .filter(|&index| {
+                let block = &doc.blocks[index];
+                let kept = ranges.is_some()
+                    || !doc.plain
+                    || ctx.nowrap
+                    || !broken_on_purpose(&doc.src[block.own.clone()], ctx.width);
+                if !kept {
+                    note(&format!(
+                        "cli-compose-text: left line {} alone: its lines look broken on purpose; name it with --lines to rewrap it",
+                        doc.line_of(block.own.start)
+                    ));
+                }
+                kept
+            })
+            .collect();
         reflow_splices(doc, &targets, ctx)?
     };
+    if has_tables(loaded) {
+        splices.extend(quote_splices(loaded, doc, ranges, ctx)?);
+    }
     if let Some(style) = loaded.comments {
         splices.extend(comments::reflow(&doc.src, style, loaded.perl, ranges, ctx));
     }
     splices.sort_by_key(|splice| splice.range.start);
     Ok(splices)
+}
+
+/// Print a message once, however often the work that calls for it is done.
+fn note(message: &str) {
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|error| error.into_inner());
+    if !said.iter().any(|earlier| earlier == message) {
+        eprintln!("{message}");
+        said.push(message.to_owned());
+    }
+}
+
+/// Whether at least two, and at least half, of the breaks in a paragraph
+/// come well before the margin, where the next word had plenty of room.
+fn broken_on_purpose(text: &str, width: usize) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    let early = lines
+        .windows(2)
+        .filter(|pair| {
+            let next = pair[1].split_whitespace().next().unwrap_or("");
+            display_width(pair[0].trim_end()) + 1 + display_width(next) + 12 <= width
+        })
+        .count();
+    early >= 2 && early * 2 >= lines.len() - 1
 }
 
 /// Whether text has a line past `width` that rewrapping could shorten: one
@@ -1761,7 +2027,21 @@ fn plan(
 ) -> Result<Vec<Splice>, String> {
     let block = &doc.blocks[target];
     let indent = match doc.format {
-        DocFormat::Markdown => leading_whitespace(doc, target),
+        DocFormat::Markdown => {
+            let indent = leading_whitespace(doc, target);
+            let fenced = doc.src[block.range.start..]
+                .trim_start()
+                .starts_with(['`', '~']);
+            if block.code && !fenced {
+                // Four of the spaces are what make it code.
+                match indent.strip_suffix("    ") {
+                    Some(rest) => rest.to_owned(),
+                    None => indent.strip_suffix('\t').unwrap_or("").to_owned(),
+                }
+            } else {
+                indent
+            }
+        }
         DocFormat::Pod => String::new(),
     };
     Ok(match (block.kind, action) {
@@ -2128,6 +2408,7 @@ fn follow_up(
         }
     }
     let mut result: Vec<Splice> = Vec::new();
+    let mut rewritten: Vec<Range<usize>> = Vec::new();
     for (region, inside) in regions {
         let (Some(start), Some(end)) = (original(region.start), original(region.end)) else {
             continue;
@@ -2141,13 +2422,24 @@ fn follow_up(
             .collect();
         result.push(Splice {
             range: start..end,
-            text: apply(&edited.src[region], &local),
+            text: apply(&edited.src[region.clone()], &local),
         });
+        rewritten.push(region);
     }
-    for splice in splices {
-        let covered = result.iter().any(|block| {
-            block.range.start <= splice.range.start && splice.range.end <= block.range.end
-        });
+    let blocks: Vec<Range<usize>> = result.iter().map(|block| block.range.clone()).collect();
+    for (splice, place) in splices.into_iter().zip(placed) {
+        // An insertion takes no room in the original, so only where it
+        // landed says whether a rewritten block holds it: one beside a
+        // deletion starts where that ends, and is not part of it.
+        let covered = if splice.range.is_empty() {
+            rewritten
+                .iter()
+                .any(|block| block.start <= place.start && place.end <= block.end)
+        } else {
+            blocks
+                .iter()
+                .any(|block| block.start <= splice.range.start && splice.range.end <= block.end)
+        };
         if !covered {
             result.push(splice);
         }

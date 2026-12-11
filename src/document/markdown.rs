@@ -335,6 +335,29 @@ pub(crate) fn normalized_html(src: &str) -> String {
     normalize(&html)
 }
 
+/// The lines of each outermost block quote.
+pub(crate) fn quote_ranges(src: &str) -> Vec<std::ops::Range<usize>> {
+    let mut found: Vec<std::ops::Range<usize>> = Vec::new();
+    for (event, range) in Parser::new_ext(src, options()).into_offset_iter() {
+        if matches!(event, Event::Start(Tag::BlockQuote(_)))
+            && found.last().is_none_or(|last| range.start >= last.end)
+        {
+            found.push(whole_lines(src, range));
+        }
+    }
+    found
+}
+
+/// What a quoted line starts with, its "> " and any indent included, or
+/// None when the line at `at` is not quoted.
+pub(crate) fn quote_prefix(src: &str, at: usize) -> Option<&str> {
+    let start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = src[start..].split('\n').next().unwrap_or("");
+    let prefix = &line[..line.len() - line.trim_start_matches([' ', '\t', '>']).len()];
+    (prefix.contains('>') && quote_ranges(src).iter().any(|quote| quote.contains(&start)))
+        .then_some(prefix)
+}
+
 /// The text of a code block without its fences or, for an indented block,
 /// with its indent left in.
 pub(crate) fn code_body<'a>(block: &'a str, kind: &pulldown_cmark::CodeBlockKind) -> &'a str {
