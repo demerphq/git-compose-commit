@@ -85,10 +85,11 @@ jobs:
               & $script
               if ($LASTEXITCODE -ne 0) { throw "Skill synchronization failed on attempt $attempt" }
             }
-            $files = @(Get-ChildItem .claude/skills -Filter SKILL.md -Recurse)
+            $root = Join-Path $HOME .claude/skills
+            $files = @(Get-ChildItem $root -Filter SKILL.md -Recurse)
             if ($files.Count -ne $skills.Count) { throw "Expected $($skills.Count) skill files" }
             foreach ($skill in $skills) {
-              $dir = Join-Path .claude/skills $skill
+              $dir = Join-Path $root $skill
               foreach ($file in 'SKILL.md', '.clias') {
                 if (-not (Test-Path -LiteralPath (Join-Path $dir $file) -PathType Leaf)) {
                   throw "Missing $file for $skill"
