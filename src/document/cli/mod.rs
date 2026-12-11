@@ -131,6 +131,72 @@ fn subcommand_help(command: &str) -> String {
     help
 }
 
+/// The extension that says how to read a file: its own, or for a name that
+/// has none, or does not mean what it says, one of the same kind. A name that
+/// gives no sign of being prose gets one that nothing knows, so that the file
+/// is not rewrapped by mistake.
+fn kind_by_name(file: &str, extension: String, src: &str) -> String {
+    let lower = file.to_ascii_lowercase();
+    if lower == "cmakelists.txt" || (lower.starts_with("requirements") && extension == "txt") {
+        return "cmake".into();
+    }
+    // In Changes-6.57 or README.Debian, the dot does not start an
+    // extension. In tool.1, a man page, it does.
+    let version = extension.len() > 1 && extension.bytes().all(|ch| ch.is_ascii_digit());
+    if !extension.is_empty() && !version && extension != "debian" {
+        return extension;
+    }
+    if let Some(command) = src.lines().next().and_then(|line| line.strip_prefix("#!")) {
+        return if command.contains("perl") { "pl" } else { "sh" }.into();
+    }
+    const CODE: [&str; 12] = [
+        "build",
+        "workspace",
+        "configure",
+        "kbuild",
+        "kconfig",
+        "sconstruct",
+        "sconscript",
+        "codeowners",
+        "manifest",
+        "signature",
+        "typemap",
+        "pm_to_blib",
+    ];
+    if file.starts_with('.') || lower.ends_with("file") || CODE.contains(&lower.as_str()) {
+        return "mk".into();
+    }
+    const PROSE: [&str; 24] = [
+        "readme",
+        "change",
+        "news",
+        "todo",
+        "notes",
+        "install",
+        "author",
+        "license",
+        "licence",
+        "copying",
+        "copyright",
+        "contribut",
+        "hacking",
+        "thanks",
+        "faq",
+        "history",
+        "handoff",
+        "tasks",
+        "plan",
+        "draft",
+        "release",
+        "message",
+        "commit_editmsg",
+        "tag_editmsg",
+    ];
+    let prose = file.starts_with(|ch: char| ch.is_ascii_uppercase())
+        || PROSE.iter().any(|word| lower.contains(word));
+    if prose { "" } else { "unknown" }.into()
+}
+
 fn known_extension(extension: &str) -> bool {
     matches!(
         extension,
@@ -188,14 +254,9 @@ impl Loaded {
             .and_then(OsStr::to_str)
             .unwrap_or("")
             .to_ascii_lowercase();
-        // In Changes-6.57 or README.Debian, the dot does not start an
-        // extension. In tool.1, a man page, it does.
-        let extension = if extension == "debian"
-            || (extension.len() > 1 && extension.bytes().all(|ch| ch.is_ascii_digit()))
-        {
-            String::new()
-        } else {
-            extension
+        let extension = match path.file_name().and_then(OsStr::to_str) {
+            Some(file) => kind_by_name(file, extension, &src),
+            None => extension,
         };
         let perl_source = matches!(extension.as_str(), "pm" | "pl" | "t" | "pmc");
         // An explicit --format reads the whole file as that format, so only

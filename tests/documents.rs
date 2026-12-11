@@ -3730,3 +3730,48 @@ fn workers_share_out_every_task_once() {
         assert_eq!(text.matches(&format!("text{i}\n")).count(), 1, "{text}");
     }
 }
+
+#[test]
+fn code_without_an_extension_is_not_rewrapped_as_prose() {
+    let dir = Scratch::new();
+    let long = "word ".repeat(20);
+    let code = format!("all: one\n\tcc -o one one.c {long}\n\ntwo: three {long}\nfour {long}\n");
+    for name in [
+        "Makefile",
+        "GNUmakefile",
+        "Dockerfile",
+        "Jenkinsfile",
+        "cpanfile",
+        ".bashrc",
+        "CMakeLists.txt",
+        "requirements.txt",
+        "MANIFEST",
+    ] {
+        dir.write(name, &code);
+        dir.ok(&["reflow", name]);
+        assert_eq!(dir.read(name), code, "{name}");
+    }
+    let script = format!("#!/bin/sh\n# {long}\necho {long}\nls {long}\n");
+    for name in ["README", "run", "tool-1.10"] {
+        dir.write(name, &script);
+        dir.ok(&["reflow", name]);
+        let out = dir.read(name);
+        assert!(
+            out.ends_with(&format!("\necho {long}\nls {long}\n")),
+            "{name}: {out}"
+        );
+        assert!(
+            out.contains("word\n# word"),
+            "comments are still rewrapped: {out}"
+        );
+    }
+    dir.write("seed", &code);
+    assert!(dir
+        .fails(&["reflow", "seed"])
+        .contains("cannot tell the format"));
+    for name in ["README", "Changes", "NOTES", "todo", "Plans"] {
+        dir.write(name, &format!("{long}\n"));
+        dir.ok(&["reflow", name]);
+        assert!(dir.read(name).lines().count() > 1, "{name}");
+    }
+}
