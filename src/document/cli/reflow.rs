@@ -176,7 +176,7 @@ pub(super) fn reflow(args: &[OsString]) -> Result<ExitCode, String> {
     if chosen > 1 {
         return Err("reflow takes one of --all, --lines A-B or --at SELECTOR".into());
     }
-    let loaded = Loaded::read(&file, common.format, true)?;
+    let loaded = Loaded::read_to_write(&file, common.format, true, &common)?;
     let doc = loaded.doc();
     let mut width = resolve_width(common.width, &loaded)?;
     // Rewrapping can show a wider margin than the file had lines enough to

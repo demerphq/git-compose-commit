@@ -24,6 +24,7 @@ the changed file instead.
 - [Find and replace](#find-and-replace)
   - [Rename across a repository](#rename-across-a-repository)
 - [Make several changes at once](#make-several-changes-at-once)
+- [Share a file between processes](#share-a-file-between-processes)
 - [Rewrap prose and comments](#rewrap-prose-and-comments)
   - [Source code](#source-code)
   - [Margin](#margin)
@@ -221,6 +222,35 @@ shift. Two steps cannot change the same text: delete lines 3 and 4 with
 
 `--script PATH` reads the steps from a file, one per line. Put `--diff` and
 other options for the whole command before the first step.
+
+## Share a file between processes
+
+Several processes can edit one file at the same time. Each command locks the
+file, reads it, changes it and writes it before the next begins, so no change
+is lost. A command waits up to 30 seconds for its turn. `--stdout`, `--diff`,
+`check` and other commands that only read do not wait.
+
+So workers can share a checklist. To stop two of them doing the same task, have
+each claim it first, by changing the unticked item to name the worker:
+
+```sh
+cli-compose-text substitute TODO.md --at 'item:Build' --find '[ ] Build' \
+  --with '[ ] (worker-1) Build'
+```
+
+The first worker's command succeeds. The second finds no unclaimed item, exits
+with status 2 and changes nothing. When the work is done:
+
+```sh
+cli-compose-text edit TODO.md --at 'item:(worker-1) Build' --done
+```
+
+Name items by their text, not by line or position, which other workers'
+changes can move. Programs that do not use the lock, such as text editors, can
+still overwrite a change. A command that notices one has changed the file stops
+and asks you to try again.
+
+Locking needs version 0.6.1 or later, for every process that edits the file.
 
 ## Rewrap prose and comments
 

@@ -129,7 +129,7 @@ pub(super) fn batch(args: &[OsString]) -> Result<ExitCode, String> {
         steps.push(step);
     }
     let needs_format = steps.iter().any(Step::needs_format);
-    let loaded = Loaded::read(&file, common.format, needs_format)?;
+    let loaded = Loaded::read_to_write(&file, common.format, needs_format, &common)?;
     let mut tagged: Vec<(usize, Splice)> = Vec::new();
     for (number, step) in steps.into_iter().enumerate() {
         let context = |error: String| format!("step {}: {error}", number + 1);

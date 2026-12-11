@@ -64,36 +64,20 @@ pub(super) fn refresh(args: &[OsString]) -> Result<ExitCode, String> {
     if files.len() > 1 && common.output == Some(Output::Stdout) {
         return Err("--stdout takes a single file".into());
     }
-    let mut changes = Vec::new();
+    // Every file is tried before any is written, so one that fails changes
+    // nothing. Each is then locked and worked out afresh as its turn comes,
+    // in case another command has changed it.
     for file in &files {
-        let loaded = Loaded::read(file, common.format, true)?;
-        if !has_tables(&loaded) {
-            return Err(format!(
-                "refresh works on markdown, and {file} is not markdown"
-            ));
-        }
-        let doc = loaded.doc();
-        for start in include::unpaired(&doc.src) {
-            eprintln!(
-                "cli-compose-text: {file}:{}: ignored an include marker with no partner",
-                doc.line_of(start)
-            );
-        }
-        let mut splices = toc_splices(&doc);
-        for (line, update) in include_updates(&doc, &loaded.path) {
-            if let Some(splice) = update.map_err(|error| format!("{file}:{line}: {error}"))? {
-                splices.push(splice);
-            }
-        }
-        splices.sort_by_key(|splice| splice.range.start);
-        changes.push((loaded, splices));
+        refresh_splices(&Loaded::read(file, common.format, true)?)?;
     }
-    for (loaded, splices) in &changes {
+    for file in &files {
+        let loaded = Loaded::read_to_write(file, common.format, true, &common)?;
+        let splices = refresh_splices(&loaded)?;
         // --stdout prints the file even when nothing changed.
         if splices.is_empty() && common.output != Some(Output::Stdout) {
             continue;
         }
-        common.finish(loaded, splices)?;
+        common.finish(&loaded, &splices)?;
         let count = splices.len();
         if count == 0 || common.output.is_some() {
             continue;
@@ -102,4 +86,29 @@ pub(super) fn refresh(args: &[OsString]) -> Result<ExitCode, String> {
         eprintln!("{}: {count} {regions} refreshed", loaded.name);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// What brings a file's copies and tables of contents up to date.
+fn refresh_splices(loaded: &Loaded) -> Result<Vec<Splice>, String> {
+    let file = &loaded.name;
+    if !has_tables(loaded) {
+        return Err(format!(
+            "refresh works on markdown, and {file} is not markdown"
+        ));
+    }
+    let doc = loaded.doc();
+    for start in include::unpaired(&doc.src) {
+        note(&format!(
+            "cli-compose-text: {file}:{}: ignored an include marker with no partner",
+            doc.line_of(start)
+        ));
+    }
+    let mut splices = toc_splices(&doc);
+    for (line, update) in include_updates(&doc, &loaded.path) {
+        if let Some(splice) = update.map_err(|error| format!("{file}:{line}: {error}"))? {
+            splices.push(splice);
+        }
+    }
+    splices.sort_by_key(|splice| splice.range.start);
+    Ok(splices)
 }

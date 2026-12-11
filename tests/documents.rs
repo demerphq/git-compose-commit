@@ -3488,3 +3488,110 @@ fn a_dotted_text_file_name_is_plain_text() {
         dir.ok(&["check", name]);
     }
 }
+
+/// Start every command at once, and wait for them all.
+fn run_together(dir: &Scratch, commands: &[Vec<String>]) -> Vec<Output> {
+    let running: Vec<_> = commands
+        .iter()
+        .map(|args| {
+            Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
+                .args(args)
+                .current_dir(&dir.0)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("start a command")
+        })
+        .collect();
+    running
+        .into_iter()
+        .map(|child| child.wait_with_output().expect("wait for a command"))
+        .collect()
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.split('|').map(str::to_owned).collect()
+}
+
+#[test]
+fn commands_editing_one_file_at_once_take_turns() {
+    let dir = Scratch::new();
+    let list = |mark: &str| {
+        (0..30)
+            .map(|i| format!("- [{mark}] task-{i:02}\n"))
+            .collect::<String>()
+    };
+    dir.write("a.md", &list(" "));
+    let commands: Vec<_> = (0..30)
+        .map(|i| match i % 4 {
+            0 => words(&format!("batch|a.md|edit|--at|item:task-{i:02}|--done")),
+            1 => words(&format!(
+                "substitute|a.md|--find|[ ] task-{i:02}|--with|[x] task-{i:02}"
+            )),
+            2 => words(&format!(
+                "substitute|a.md|./a.md|--find|[ ] task-{i:02}|--with|[x] task-{i:02}"
+            )),
+            _ => words(&format!("edit|a.md|--at|item:task-{i:02}|--done")),
+        })
+        .collect();
+    for out in run_together(&dir, &commands) {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(dir.read("a.md"), list("x"));
+    let left = fs::read_dir(&dir.0).unwrap().count();
+    assert_eq!(left, 1, "nothing is left beside the file");
+}
+
+#[test]
+fn only_one_command_can_claim_an_item() {
+    let dir = Scratch::new();
+    dir.write("a.md", "- [ ] Build\n- [ ] Test\n");
+    let commands: Vec<_> = (0..12)
+        .map(|i| {
+            words(&format!(
+                "substitute|a.md|--at|item:Build|--find|[ ] Build|--with|[ ] (worker-{i}) Build"
+            ))
+        })
+        .collect();
+    let won: Vec<usize> = run_together(&dir, &commands)
+        .iter()
+        .enumerate()
+        .filter(|(_, out)| out.status.success())
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(won.len(), 1);
+    assert_eq!(
+        dir.read("a.md"),
+        format!("- [ ] (worker-{}) Build\n- [ ] Test\n", won[0])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_waits_for_the_lock_and_sees_what_was_written() {
+    let dir = Scratch::new();
+    let path = dir.write("a.md", "- [ ] one\n");
+    std::os::unix::fs::symlink("a.md", dir.0.join("link.md")).unwrap();
+    let held = fs::File::open(&path).unwrap();
+    held.lock().unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_cli-compose-text"))
+        .args(["edit", "link.md", "--at", "item:two", "--done"])
+        .current_dir(&dir.0)
+        .spawn()
+        .unwrap();
+    // Reading needs no lock.
+    assert_eq!(
+        dir.ok(&["edit", "a.md", "--at", "item:one", "--show"]),
+        "- [ ] one\n"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    fs::write(dir.0.join("new"), "- [ ] one\n- [ ] two\n").unwrap();
+    fs::rename(dir.0.join("new"), &path).unwrap();
+    drop(held);
+    assert!(child.wait_with_output().unwrap().status.success());
+    assert_eq!(dir.read("a.md"), "- [ ] one\n- [x] two\n");
+}

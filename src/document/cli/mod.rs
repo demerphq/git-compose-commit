@@ -13,6 +13,7 @@ mod convert;
 mod extract;
 mod include;
 mod lists;
+mod lock;
 mod reflow;
 mod substitute;
 mod tables_toc;
@@ -141,6 +142,8 @@ struct Loaded {
     perl: bool,
     /// Source code with no prose format: only its comments are prose.
     code: bool,
+    /// Keeps other commands from changing the file until this one is done.
+    _lock: Option<lock::Lock>,
 }
 
 impl Loaded {
@@ -232,6 +235,26 @@ impl Loaded {
             comments: comment_style,
             perl: perl_source,
             code,
+            _lock: None,
+        })
+    }
+
+    /// Read a file to be changed, as `read` does. Other commands that would
+    /// change it wait until this one is done.
+    fn read_to_write(
+        name: &str,
+        format: Option<Format>,
+        needs_format: bool,
+        common: &Common,
+    ) -> Result<Self, String> {
+        // --stdout and --diff leave the file as it is.
+        let lock = match common.output {
+            None => lock::lock(std::path::Path::new(name), name)?,
+            Some(_) => None,
+        };
+        Ok(Self {
+            _lock: lock,
+            ..Self::read(name, format, needs_format)?
         })
     }
 
@@ -312,6 +335,17 @@ impl Loaded {
                 .write_all(contents.as_bytes())
                 .and_then(|()| file.set_permissions(permissions));
             drop(file);
+            // An editor does not know of the lock, so look for its changes
+            // at the last moment.
+            let current = fs::read(&target);
+            let same = current.is_ok_and(|now| now == self.restore_file(&self.src).as_bytes());
+            if written.is_ok() && !same {
+                let _ = fs::remove_file(&temp);
+                return Err(format!(
+                    "{} changed while it was being edited; nothing was written, so try again",
+                    self.name
+                ));
+            }
             if let Err(error) = written.and_then(|()| fs::rename(&temp, &target)) {
                 let _ = fs::remove_file(&temp);
                 return Err(format!("could not write {}: {error}", self.name));
@@ -703,7 +737,11 @@ fn edit(args: &[OsString]) -> Result<ExitCode, String> {
     if step.action == Action::Show && common.output.is_some() {
         return Err("--show always prints to standard output".into());
     }
-    let loaded = Loaded::read(&file, common.format, step.needs_format())?;
+    let loaded = if step.action == Action::Show {
+        Loaded::read(&file, common.format, step.needs_format())?
+    } else {
+        Loaded::read_to_write(&file, common.format, step.needs_format(), &common)?
+    };
     match run_edit(step, &common, &loaded)? {
         Outcome::Show(text) => print(&text)?,
         Outcome::Splices(splices) => common.finish(&loaded, &splices)?,

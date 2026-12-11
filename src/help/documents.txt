@@ -185,6 +185,9 @@ EDIT
                  compared with whitespace collapsed. Line numbers go stale
                  after an earlier edit; this catches that before writing.
 
+  Commands that change the same file take turns, waiting up to 30 seconds, so
+  several processes can edit it at once.
+
   Content uses the usual message options, such as --text, --list-item,
   --checklist-item, --heading and --code. New items take the marker, number
   style and indent of the list they join and are wrapped to fit. --subject

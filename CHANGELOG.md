@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Commands editing the same file take turns, so several processes can safely
+  share a file such as a checklist. A change another program makes during an
+  edit is noticed rather than overwritten.
+
 ## 0.6.0
 
 - Three agent skills replace twelve: `git-compose-commit`, `cli-compose-text`

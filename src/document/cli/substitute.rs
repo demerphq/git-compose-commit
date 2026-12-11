@@ -45,7 +45,7 @@ pub(super) fn substitute(args: &[OsString]) -> Result<ExitCode, String> {
         .first()
         .cloned()
         .ok_or("substitute requires a FILE, several files, or --git")?;
-    let loaded = Loaded::read(&file, common.format, step.needs_format())?;
+    let loaded = Loaded::read_to_write(&file, common.format, step.needs_format(), &common)?;
     let (splices, matches) = run_substitute(step, &common, &loaded)?;
     common.finish(&loaded, &splices)?;
     if common.output.is_none() {
@@ -131,30 +131,17 @@ pub(super) fn substitute_many(step: SubstituteStep, common: &Common) -> Result<E
         if source.contains('\0') || !step.pattern.is_match(&source) {
             continue;
         }
-        // Rewrap only files whose format is known; code is never reflowed.
-        let (loaded, rewrap) = match Loaded::read(file, common.format, true) {
-            Ok(loaded) => (loaded, step.rewrap),
-            Err(_) => (Loaded::read(file, common.format, false)?, false),
-        };
-        let per_file = SubstituteStep {
-            files: Vec::new(),
-            git: false,
-            quiet_none: true,
-            all: true,
-            count: None,
-            rewrap,
-            ..step.clone()
-        };
-        let (splices, matches) = run_substitute(per_file, common, &loaded)
-            .map_err(|error| format!("{file}: {error}"))?;
+        let (_, _, matches) = substitute_in(&step, common, file, |format| {
+            Loaded::read(file, common.format, format)
+        })?;
         if matches > 0 {
-            changes.push((loaded, splices, matches));
+            changes.push((file, matches));
         }
     }
     for file in skipped {
         eprintln!("cli-compose-text: skipped {file}, which has a match but is not UTF-8");
     }
-    let total: usize = changes.iter().map(|(_, _, matches)| matches).sum();
+    let total: usize = changes.iter().map(|(_, matches)| matches).sum();
     if total == 0 {
         return Err(format!(
             "no match for '{}' in {} files",
@@ -165,21 +152,51 @@ pub(super) fn substitute_many(step: SubstituteStep, common: &Common) -> Result<E
     if let Some(wanted) = step.count {
         if wanted != total {
             let mut message = format!("'{}' matches {total} times, not {wanted}:", step.find);
-            for (loaded, _, matches) in &changes {
-                message.push_str(&format!("\n  {}: {matches}", loaded.name));
+            for (file, matches) in &changes {
+                message.push_str(&format!("\n  {file}: {matches}"));
             }
             return Err(message);
         }
     }
-    for (loaded, splices, _) in &changes {
-        common.finish(loaded, splices)?;
-    }
-    if common.output.is_none() {
-        for (loaded, _, matches) in &changes {
+    // Each file is locked and worked out afresh as its turn comes, in case
+    // another command has changed it. One lock at a time cannot deadlock.
+    for (file, _) in &changes {
+        let (loaded, splices, matches) = substitute_in(&step, common, file, |format| {
+            Loaded::read_to_write(file, common.format, format, common)
+        })?;
+        common.finish(&loaded, &splices)?;
+        if common.output.is_none() && matches > 0 {
             eprintln!("{}: {matches} replaced", loaded.name);
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Work out the changes to one of several files, read with `read`, which
+/// is told whether the file's format is needed.
+fn substitute_in(
+    step: &SubstituteStep,
+    common: &Common,
+    file: &str,
+    read: impl Fn(bool) -> Result<Loaded, String>,
+) -> Result<(Loaded, Vec<Splice>, usize), String> {
+    // Rewrap only files whose format is known; code is never reflowed.
+    let (loaded, rewrap) = match read(true) {
+        Ok(loaded) => (loaded, step.rewrap),
+        Err(_) => (read(false)?, false),
+    };
+    let step = SubstituteStep {
+        files: Vec::new(),
+        git: false,
+        quiet_none: true,
+        all: true,
+        count: None,
+        rewrap,
+        ..step.clone()
+    };
+    let (splices, matches) =
+        run_substitute(step, common, &loaded).map_err(|error| format!("{file}: {error}"))?;
+    Ok((loaded, splices, matches))
 }
 
 /// The pattern for whitespace at an end of a literal --find: blanks match

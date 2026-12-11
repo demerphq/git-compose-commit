@@ -69,6 +69,10 @@ the whole guide; both match the installed version.
   match in every tracked file, so add `--word` when the name is part of others.
 - `edit --replace` on a heading changes its title only. `--subtree` replaces the
   whole section.
+- Commands editing one file take turns, so processes can share a checklist. Name
+  items by text, not line. To claim one so no other worker takes it, run
+  `substitute TODO.md --at 'item:Build' --find '[ ] Build' --with '[ ] (NAME)
+  Build'`: if it fails, pick another item.
 - The tool does not understand code structure. Select a function by `--lines`,
   or with `substitute --exact`.
 
